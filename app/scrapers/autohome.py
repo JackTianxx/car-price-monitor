@@ -206,6 +206,7 @@ class AutohomeScraper:
                         "autohome", d_price, guide, disc, "dealer",
                         json.dumps(item, ensure_ascii=False)[:2000],
                     )
+                db.commit()
                 return count
             except Exception as e:
                 db.rollback()
