@@ -105,19 +105,26 @@
 - `run_prepare(series_ids)` — 流程A
 - `run_collect(series_ids)` — 流程B
 
-`run_collect` 只做:
+`run_collect` 执行:
 1. 各 Scraper 的 `run(phases=["prices"])` — 只调 prices 接口
-2. `sync_prices` — 映射到 dealer_price
+2. **轻量级 sync_dealers** — 只处理本次 task_id 的 origin 数据，不重新全量采集。新经销商自动匹配或进 pending。
+3. `sync_prices` — 映射到 dealer_price
 
-不再调用 `fetch_specs`、不再执行 `sync_specs` / `sync_dealers`。
+不再调用 `fetch_specs`、不再执行 `sync_specs`。
 
-### 4.2 定时任务
+### 4.2 新经销商检测与告警
+
+collect 完成后检查 `sync_prices` 的 `skipped_dealer` 计数:
+- 如果 > 0，在任务结果中告警提示"有 N 条报价因经销商未关联被跳过，建议去匹配工作台处理"
+- 前端任务详情弹窗中高亮显示 skipped 信息
+
+### 4.3 定时任务
 
 现有每日 07:00 定时任务改为调用 `run_collect`（只采报价）。
 
-### 4.3 origin 表照常写入
+### 4.4 origin 表照常写入
 
-prices 接口返回的经销商信息照常写入 origin_*_dealer 表（upsert），保持原始数据完整。但不触发 sync_dealers。
+prices 接口返回的经销商信息照常写入 origin_*_dealer 表（upsert），保持原始数据完整。collect 阶段的轻量级 sync_dealers 会尝试匹配这些新经销商。
 
 ## 5. 经销商匹配工作台（新增核心功能）
 
@@ -214,15 +221,17 @@ async def run(self, series_list, phases=None):
 接口: GetDealerListSeriesNew
 参数: seriesId, provinceId, pageIndex, pageSize
 认证: 现有 AUTOHOME_HEADERS (Basic Auth)
-遍历: 按省份(~30个)遍历，每省分页取完
+遍历: 按省份(~34个)遍历，每省分页取完(while pagecount)，热门省可能3-5页
 写入: upsert_ah_dealer (复用现有 db_ops)
 ```
 
 ### 6.3 懂车帝 fetch_dealers
 
 ```
-接口: /motor/pc/car/series/car_dealer_price
+接口: /motor/pc/car/series/car_dealer_price (注意: 与现有 car_dealer_list 是不同接口)
 参数: car_ids(该车系所有car_id逗号分隔), city_name
+  - car_dealer_price 支持批量 car_ids（已通过抓包验证）
+  - 与现有 car_dealer_list（单个 car_id）的区别: 按车系维度聚合，一次请求返回所有车型的经销商
 认证: 现有 aid/app_name 参数
 遍历: 按城市(~239个)遍历
 写入: upsert_dcd_dealer (复用现有 db_ops)
@@ -264,6 +273,25 @@ async def run(self, series_list, phases=None):
 
 ### 新增字段
 - `crawl_task.task_type`: VARCHAR(20), 默认 'collect'，可选 'prepare'/'collect'
+  - 注意: 现有 `scope` 字段表示"全量/单车系"，`task_type` 表示"准备/采集"，语义不同
+
+### 新增表: `dealer_skip`（经销商跳过标记）
+```sql
+CREATE TABLE dealer_skip (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    platform VARCHAR(20) NOT NULL,          -- autohome/dongchedi/yiche
+    platform_dealer_id VARCHAR(50) NOT NULL, -- 平台经销商ID
+    reason VARCHAR(100),                     -- 跳过原因（可选）
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_platform_dealer (platform, platform_dealer_id)
+);
+```
+- `sync_dealers` 在处理 origin 经销商时跳过此表中已标记的记录
+- 匹配工作台的"跳过"操作写入此表
+
+### 现有接口处理
+- `GET /api/dealers/pending` + `POST /api/dealers/create-and-bind` + `POST /api/dealers/bind` → **废弃**，由工作台 API 替代
+- 工作台 API (`/api/dealers/workbench` 等) 覆盖所有审核功能
 
 ### 不删除任何现有表或字段
 - `dealer` 表继续使用
