@@ -583,6 +583,35 @@ def create_and_link_dealer(
 
 
 
+@router.post("/dealers/unlink")
+def unlink_dealer(dealer_id: int, platform: str, db: Session = Depends(get_db)):
+    """解绑统一经销商的某平台映射"""
+    dealer = db.query(Dealer).get(dealer_id)
+    if not dealer:
+        return {"error": "经销商不存在"}
+
+    field_map = {
+        "autohome": ("autohome_dealer_id", "autohome_name"),
+        "dongchedi": ("dongchedi_dealer_id", "dongchedi_name"),
+        "yiche": ("yiche_dealer_id", "yiche_name"),
+    }
+    if platform not in field_map:
+        return {"error": f"不支持的平台: {platform}"}
+
+    id_field, name_field = field_map[platform]
+    setattr(dealer, id_field, None)
+    setattr(dealer, name_field, None)
+
+    # 空壳处理：三个平台 ID 全空则删除
+    if not dealer.autohome_dealer_id and not dealer.dongchedi_dealer_id and not dealer.yiche_dealer_id:
+        db.delete(dealer)
+        db.commit()
+        return {"ok": True, "deleted": True}
+
+    db.commit()
+    return {"ok": True, "deleted": False}
+
+
 @router.get("/dealers/workbench/progress")
 def workbench_progress(db: Session = Depends(get_db)):
     """匹配工作台进度：按城市统计跨平台覆盖情况"""
