@@ -1,7 +1,6 @@
 import asyncio
 import json
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import func, distinct, case, text
 from app.database import get_db, SessionLocal
@@ -10,7 +9,7 @@ from app.models import (
     AhCarSpec, AhDealer, AhPrice, DcdCarSpec, DcdDealer, DcdPrice,
     YcCarSpec, YcDealer, YcPrice, ApiCallLog,
 )
-from app.orchestrator import run_crawl
+from app.orchestrator import run_collect, run_prepare
 from app.scrapers.base import _breakers, _limiters
 from app.scrapers.search import (
     discover_all_platform_ids,
@@ -21,21 +20,6 @@ from app.scrapers.search import (
 from app.scheduler import get_schedule_status, toggle_scheduler, update_schedule_time
 
 router = APIRouter(prefix="/api")
-
-
-class CreateAndBindRequest(BaseModel):
-    name: str
-    province: str
-    city: str
-    platform: str
-    platform_dealer_id: str
-    dealer_type: str = "4S店"
-
-class BindDealerRequest(BaseModel):
-    dealer_id: int
-    platform: str
-    platform_dealer_id: str
-    platform_name: str = ""
 
 
 # ========== 车系管理 ==========
@@ -128,7 +112,21 @@ async def add_series(
         except Exception:
             pass
 
-    return {"id": s.id, "message": f"已添加「{name}」", "discovered": discovered}
+    # 自动触发 prepare 任务
+    prep_task = CrawlTask(
+        series_name=s.name,
+        series_id=s.id,
+        source="autohome,dongchedi,yiche",
+        scope="single",
+        task_type="prepare",
+        status="pending",
+    )
+    db.add(prep_task)
+    db.commit()
+    db.refresh(prep_task)
+    asyncio.create_task(run_prepare(prep_task.id, SessionLocal, ["autohome", "dongchedi", "yiche"]))
+
+    return {"id": s.id, "message": f"已添加「{name}」", "discovered": discovered, "prep_task_id": prep_task.id}
 
 
 @router.put("/series/{series_id}")
@@ -368,6 +366,73 @@ def list_dealers(
     }
 
 
+@router.get("/dealers/{dealer_id}/detail")
+def dealer_detail(dealer_id: int, db: Session = Depends(get_db)):
+    """经销商详情：基本信息 + 三平台映射详情（名称、地址等）"""
+    d = db.query(Dealer).get(dealer_id)
+    if not d:
+        return {"error": "经销商不存在"}
+
+    result = {
+        "id": d.id, "name": d.name, "short_name": d.short_name,
+        "province": d.province, "city": d.city,
+        "dealer_type": d.dealer_type,
+        "match_status": d.match_status,
+        "autohome_dealer_id": d.autohome_dealer_id,
+        "autohome_name": d.autohome_name,
+        "dongchedi_dealer_id": d.dongchedi_dealer_id,
+        "dongchedi_name": d.dongchedi_name,
+        "yiche_dealer_id": d.yiche_dealer_id,
+        "yiche_name": d.yiche_name,
+        "platforms": {},
+    }
+
+    # 从 origin 表查各平台详情（取 updated_at 最新的一条）
+    if d.autohome_dealer_id:
+        ah = db.query(AhDealer).filter(
+            AhDealer.ah_dealer_id == d.autohome_dealer_id
+        ).order_by(AhDealer.updated_at.desc()).first()
+        if ah:
+            result["platforms"]["autohome"] = {
+                "platform_id": ah.ah_dealer_id,
+                "name": ah.name,
+                "short_name": ah.short_name,
+                "address": ah.address,
+                "city": ah.city,
+                "province": ah.province,
+            }
+
+    if d.dongchedi_dealer_id:
+        dcd = db.query(DcdDealer).filter(
+            DcdDealer.dcd_dealer_id == d.dongchedi_dealer_id
+        ).order_by(DcdDealer.updated_at.desc()).first()
+        if dcd:
+            result["platforms"]["dongchedi"] = {
+                "platform_id": dcd.dcd_dealer_id,
+                "name": dcd.name,
+                "short_name": dcd.short_name,
+                "address": dcd.address,
+                "city": dcd.city,
+                "province": dcd.province,
+            }
+
+    if d.yiche_dealer_id:
+        yc = db.query(YcDealer).filter(
+            YcDealer.yc_dealer_id == d.yiche_dealer_id
+        ).order_by(YcDealer.updated_at.desc()).first()
+        if yc:
+            result["platforms"]["yiche"] = {
+                "platform_id": yc.yc_dealer_id,
+                "name": yc.name,
+                "short_name": yc.short_name,
+                "address": None,  # 易车无地址字段
+                "city": yc.city,
+                "province": yc.province,
+            }
+
+    return result
+
+
 @router.post("/dealers/merge")
 def merge_dealers(source_id: int, target_id: int, db: Session = Depends(get_db)):
     """手动合并两个经销商"""
@@ -405,136 +470,185 @@ def unmatch_dealer(dealer_id: int, db: Session = Depends(get_db)):
     return {"message": "已取消匹配"}
 
 
-@router.get("/dealers/pending")
-def list_pending_dealers(
-    platform: str = "",
-    city: str = "",
-    page: int = 1,
-    page_size: int = 50,
-    db: Session = Depends(get_db),
-):
-    """查询 origin 表中未映射到 unified dealer 的经销商"""
-    results = []
+# ========== 经销商匹配工作台 ==========
 
-    # 已映射的 platform_id 集合
-    mapped_ah = set(
-        r[0] for r in db.query(Dealer.autohome_dealer_id)
-        .filter(Dealer.autohome_dealer_id.isnot(None)).all()
-    )
-    mapped_dcd = set(
-        r[0] for r in db.query(Dealer.dongchedi_dealer_id)
-        .filter(Dealer.dongchedi_dealer_id.isnot(None)).all()
-    )
-    mapped_yc = set(
-        r[0] for r in db.query(Dealer.yiche_dealer_id)
-        .filter(Dealer.yiche_dealer_id.isnot(None)).all()
-    )
+@router.get("/dealers/workbench")
+def dealer_workbench(city: str, db: Session = Depends(get_db)):
+    """经销商匹配工作台：按城市展示三平台 origin 经销商 + 统一经销商"""
+    from app.models import DealerSkip
 
-    if not platform or platform == "autohome":
-        for d in db.query(AhDealer).all():
-            if d.ah_dealer_id not in mapped_ah:
-                if city and city not in (d.city or ""):
-                    continue
-                results.append({
-                    "platform": "autohome",
-                    "platform_dealer_id": str(d.ah_dealer_id),
-                    "name": d.name,
-                    "short_name": d.short_name,
-                    "city": d.city,
-                    "province": d.province,
-                })
+    # 已跳过的集合
+    skipped = db.query(DealerSkip).all()
+    skip_set = {(s.platform, str(s.platform_dealer_id)) for s in skipped}
 
-    if not platform or platform == "dongchedi":
-        for d in db.query(DcdDealer).all():
-            if d.dcd_dealer_id not in mapped_dcd:
-                if city and city not in (d.city or ""):
-                    continue
-                results.append({
-                    "platform": "dongchedi",
-                    "platform_dealer_id": d.dcd_dealer_id,
-                    "name": d.name,
-                    "short_name": d.short_name,
-                    "city": d.city,
-                    "province": d.province,
-                })
+    # 已映射的平台ID集合
+    dealers = db.query(Dealer).filter(Dealer.city == city).all()
+    ah_mapped = {d.autohome_dealer_id for d in dealers if d.autohome_dealer_id}
+    dcd_mapped = {d.dongchedi_dealer_id for d in dealers if d.dongchedi_dealer_id}
+    yc_mapped = {d.yiche_dealer_id for d in dealers if d.yiche_dealer_id}
 
-    if not platform or platform == "yiche":
-        for d in db.query(YcDealer).all():
-            if d.yc_dealer_id not in mapped_yc:
-                if city and city not in (d.city or ""):
-                    continue
-                results.append({
-                    "platform": "yiche",
-                    "platform_dealer_id": d.yc_dealer_id,
-                    "name": d.name,
-                    "short_name": d.short_name,
-                    "city": d.city,
-                    "province": d.province,
-                })
+    def _origin_list(model, id_field, platform, mapped_set):
+        subq = db.query(func.max(model.id)).filter(
+            model.city == city
+        ).group_by(getattr(model, id_field)).subquery()
+        rows = db.query(model).filter(model.id.in_(subq)).all()
+        result = []
+        for r in rows:
+            pid = str(getattr(r, id_field))
+            result.append({
+                "platform_dealer_id": pid,
+                "name": r.name,
+                "short_name": getattr(r, "short_name", ""),
+                "address": getattr(r, "address", None),
+                "is_mapped": getattr(r, id_field) in mapped_set,
+                "is_skipped": (platform, pid) in skip_set,
+                "unified_dealer_id": next(
+                    (d.id for d in dealers if getattr(d, f"{platform}_dealer_id") == getattr(r, id_field)),
+                    None
+                ),
+            })
+        return result
 
-    total = len(results)
-    start = (page - 1) * page_size
-    return {"total": total, "items": results[start:start + page_size]}
+    origin_ah = _origin_list(AhDealer, "ah_dealer_id", "autohome", ah_mapped)
+    origin_dcd = _origin_list(DcdDealer, "dcd_dealer_id", "dongchedi", dcd_mapped)
+    origin_yc = _origin_list(YcDealer, "yc_dealer_id", "yiche", yc_mapped)
+
+    unified = [{
+        "id": d.id, "name": d.name, "short_name": d.short_name,
+        "autohome_dealer_id": d.autohome_dealer_id, "autohome_name": d.autohome_name,
+        "dongchedi_dealer_id": d.dongchedi_dealer_id, "dongchedi_name": d.dongchedi_name,
+        "yiche_dealer_id": d.yiche_dealer_id, "yiche_name": d.yiche_name,
+        "match_status": d.match_status,
+    } for d in dealers]
+
+    return {
+        "city": city,
+        "unified_dealers": unified,
+        "origin_ah": origin_ah,
+        "origin_dcd": origin_dcd,
+        "origin_yc": origin_yc,
+    }
 
 
-@router.post("/dealers/create-and-bind")
-def create_and_bind_dealer(req: CreateAndBindRequest, db: Session = Depends(get_db)):
-    """创建新的 unified dealer 并绑定一个平台 ID"""
-    from app.scrapers.db_ops import extract_short_name
-    short = extract_short_name(req.name)
-    new_dealer = Dealer(
-        name=req.name, short_name=short,
-        province=req.province, city=req.city,
-        dealer_type=req.dealer_type,
-        match_status="manual_matched",
-    )
-    if req.platform == "autohome":
-        new_dealer.autohome_dealer_id = int(req.platform_dealer_id)
-        new_dealer.autohome_name = req.name
-    elif req.platform == "dongchedi":
-        new_dealer.dongchedi_dealer_id = req.platform_dealer_id
-        new_dealer.dongchedi_name = req.name
-    elif req.platform == "yiche":
-        new_dealer.yiche_dealer_id = req.platform_dealer_id
-        new_dealer.yiche_name = req.name
-    db.add(new_dealer)
-    db.commit()
-    db.refresh(new_dealer)
-    return {"id": new_dealer.id, "name": new_dealer.name}
-
-
-@router.post("/dealers/bind")
-def bind_dealer(req: BindDealerRequest, db: Session = Depends(get_db)):
-    """将一个平台经销商 ID 绑定到已有的 unified dealer"""
-    dealer = db.query(Dealer).get(req.dealer_id)
+@router.post("/dealers/link")
+def link_dealer(dealer_id: int, platform: str, platform_dealer_id: str,
+                db: Session = Depends(get_db)):
+    """将 origin 经销商关联到统一 dealer"""
+    dealer = db.query(Dealer).get(dealer_id)
     if not dealer:
         return {"error": "经销商不存在"}
-    if req.platform == "autohome":
-        dealer.autohome_dealer_id = int(req.platform_dealer_id)
-        if req.platform_name:
-            dealer.autohome_name = req.platform_name
-    elif req.platform == "dongchedi":
-        dealer.dongchedi_dealer_id = req.platform_dealer_id
-        if req.platform_name:
-            dealer.dongchedi_name = req.platform_name
-    elif req.platform == "yiche":
-        dealer.yiche_dealer_id = req.platform_dealer_id
-        if req.platform_name:
-            dealer.yiche_name = req.platform_name
-    _update_dealer_match_status(dealer)
+
+    field_map = {
+        "autohome": ("autohome_dealer_id", "autohome_name"),
+        "dongchedi": ("dongchedi_dealer_id", "dongchedi_name"),
+        "yiche": ("yiche_dealer_id", "yiche_name"),
+    }
+    if platform not in field_map:
+        return {"error": f"不支持的平台: {platform}"}
+
+    id_field, name_field = field_map[platform]
+    origin_name = _get_origin_dealer_name(db, platform, platform_dealer_id)
+
+    setattr(dealer, id_field, platform_dealer_id if platform != "autohome" else int(platform_dealer_id))
+    setattr(dealer, name_field, origin_name)
+    dealer.match_status = "manual_matched"
     db.commit()
-    return {"id": dealer.id, "name": dealer.name, "match_status": dealer.match_status}
+    return {"ok": True}
 
 
-def _update_dealer_match_status(dealer: Dealer):
-    """根据已有平台ID数量更新匹配状态（手动绑定场景）"""
-    count = sum([
-        bool(dealer.autohome_dealer_id),
-        bool(dealer.dongchedi_dealer_id),
-        bool(dealer.yiche_dealer_id),
-    ])
-    if count >= 2 and dealer.match_status == "unmatched":
-        dealer.match_status = "manual_matched"
+@router.post("/dealers/create-and-link")
+def create_and_link_dealer(
+    platform: str, platform_dealer_id: str, city: str,
+    db: Session = Depends(get_db),
+):
+    """从 origin 数据创建统一 dealer 并关联"""
+    from app.scrapers.db_ops import extract_short_name
+
+    origin = _get_origin_dealer_info(db, platform, platform_dealer_id)
+    if not origin:
+        return {"error": "未找到 origin 经销商"}
+
+    new_dealer = Dealer(
+        name=origin["name"],
+        short_name=origin.get("short_name") or extract_short_name(origin["name"]),
+        province=origin.get("province", ""),
+        city=city,
+        dealer_type=origin.get("dealer_type", "4S店"),
+        match_status="manual_matched",
+    )
+    field_map = {
+        "autohome": ("autohome_dealer_id", "autohome_name"),
+        "dongchedi": ("dongchedi_dealer_id", "dongchedi_name"),
+        "yiche": ("yiche_dealer_id", "yiche_name"),
+    }
+    id_field, name_field = field_map[platform]
+    setattr(new_dealer, id_field, platform_dealer_id if platform != "autohome" else int(platform_dealer_id))
+    setattr(new_dealer, name_field, origin["name"])
+    db.add(new_dealer)
+    db.commit()
+    return {"ok": True, "dealer_id": new_dealer.id}
+
+
+@router.post("/dealers/skip")
+def skip_dealer(platform: str, platform_dealer_id: str, reason: str = "",
+                db: Session = Depends(get_db)):
+    """标记 origin 经销商为跳过"""
+    from app.models import DealerSkip
+    from sqlalchemy.dialects.mysql import insert as mysql_insert
+    stmt = mysql_insert(DealerSkip).values(
+        platform=platform, platform_dealer_id=platform_dealer_id, reason=reason
+    ).on_duplicate_key_update(reason=reason)
+    db.execute(stmt)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/dealers/workbench/progress")
+def workbench_progress(db: Session = Depends(get_db)):
+    """匹配工作台进度：按城市统计"""
+    cities = db.query(Dealer.city, func.count(Dealer.id)).group_by(Dealer.city).all()
+    result = []
+    for city_name, count in cities:
+        if not city_name:
+            continue
+        result.append({"city": city_name, "dealer_count": count})
+    result.sort(key=lambda x: x["dealer_count"], reverse=True)
+    return result
+
+
+def _get_origin_dealer_name(db, platform, platform_dealer_id):
+    model_map = {
+        "autohome": (AhDealer, "ah_dealer_id"),
+        "dongchedi": (DcdDealer, "dcd_dealer_id"),
+        "yiche": (YcDealer, "yc_dealer_id"),
+    }
+    model, field = model_map[platform]
+    row = db.query(model).filter(
+        getattr(model, field) == platform_dealer_id
+    ).order_by(model.updated_at.desc()).first()
+    return row.name if row else ""
+
+
+def _get_origin_dealer_info(db, platform, platform_dealer_id):
+    model_map = {
+        "autohome": (AhDealer, "ah_dealer_id"),
+        "dongchedi": (DcdDealer, "dcd_dealer_id"),
+        "yiche": (YcDealer, "yc_dealer_id"),
+    }
+    model, field = model_map[platform]
+    row = db.query(model).filter(
+        getattr(model, field) == platform_dealer_id
+    ).order_by(model.updated_at.desc()).first()
+    if not row:
+        return None
+    return {
+        "name": row.name,
+        "short_name": getattr(row, "short_name", ""),
+        "province": getattr(row, "province", ""),
+        "city": getattr(row, "city", ""),
+        "dealer_type": getattr(row, "dealer_type", ""),
+        "address": getattr(row, "address", ""),
+    }
 
 
 # ========== 采集任务 ==========
@@ -546,23 +660,51 @@ async def start_crawl(
     scope: str = "single",
     db: Session = Depends(get_db),
 ):
-    """启动采集任务（采集+sync一起跑）
-    sources: 逗号分隔的平台列表
-    scope: single=单车系, all=全量
-    """
+    """启动报价采集任务（prices + sync）"""
     source_list = [s.strip() for s in sources.split(",") if s.strip()]
     task = CrawlTask(
         series_name=series_name,
         source=",".join(source_list),
         scope=scope,
-        phase="all",
+        task_type="collect",
     )
     db.add(task)
     db.commit()
     db.refresh(task)
 
-    asyncio.create_task(run_crawl(task.id, SessionLocal, source_list))
+    asyncio.create_task(run_collect(task.id, SessionLocal, source_list))
     return {"task_id": task.id, "message": f"已启动「{series_name}」采集任务 (sources={','.join(source_list)})"}
+
+
+@router.post("/crawl/prepare")
+async def start_prepare(
+    series_name: str = "全量",
+    sources: str = "autohome,dongchedi,yiche",
+    scope: str = "all",
+    db: Session = Depends(get_db),
+):
+    """触发数据准备任务（采集 specs + dealers + sync）"""
+    source_list = [s.strip() for s in sources.split(",") if s.strip()]
+    series_id = None
+    if scope == "single" and series_name != "全量":
+        series = db.query(CarSeries).filter(CarSeries.name == series_name).first()
+        if series:
+            series_id = series.id
+
+    task = CrawlTask(
+        series_name=series_name,
+        series_id=series_id,
+        source=sources,
+        scope=scope,
+        task_type="prepare",
+        status="pending",
+    )
+    db.add(task)
+    db.commit()
+    db.refresh(task)
+
+    asyncio.create_task(run_prepare(task.id, SessionLocal, source_list))
+    return {"task_id": task.id}
 
 
 @router.get("/crawl/status/{task_id}")
@@ -582,6 +724,7 @@ def crawl_status(task_id: int, db: Session = Depends(get_db)):
         "source": task.source,
         "scope": task.scope,
         "phase": task.phase,
+        "task_type": getattr(task, "task_type", "collect"),
         "status": task.status,
         "total": task.total,
         "message": task.message,
@@ -609,6 +752,7 @@ def crawl_latest(db: Session = Depends(get_db)):
         "source": task.source,
         "scope": task.scope,
         "phase": task.phase,
+        "task_type": getattr(task, "task_type", "collect"),
         "status": task.status,
         "total": task.total,
         "message": task.message,
@@ -635,6 +779,7 @@ def crawl_history(db: Session = Depends(get_db)):
             "source": t.source,
             "scope": t.scope,
             "phase": t.phase,
+            "task_type": getattr(t, "task_type", "collect"),
             "status": t.status,
             "total": t.total,
             "message": t.message,
@@ -704,6 +849,7 @@ def crawl_detail(task_id: int, db: Session = Depends(get_db)):
         "source": task.source,
         "scope": task.scope,
         "phase": task.phase,
+        "task_type": getattr(task, "task_type", "collect"),
         "status": task.status,
         "total": task.total,
         "message": task.message,
