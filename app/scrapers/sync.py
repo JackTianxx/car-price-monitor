@@ -12,15 +12,16 @@ from datetime import date
 from difflib import SequenceMatcher
 
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 
 from app.models import (
-    CarSpec, Dealer, DealerPrice,
+    CarSpec, Dealer, DealerPrice, DealerSkip,
     AhCarSpec, AhDealer, AhPrice,
     DcdCarSpec, DcdDealer, DcdPrice,
     YcCarSpec, YcDealer, YcPrice,
 )
-from app.scrapers.db_ops import extract_short_name, fuzzy_match_dealer
+from app.scrapers.db_ops import fuzzy_match_dealer
 from app.scrapers.base import _cn_now
 
 logger = logging.getLogger(__name__)
@@ -213,14 +214,18 @@ def _match_spec(
 
 def sync_dealers(db_factory, task_id: int = None) -> dict:
     """跨平台经销商映射同步。
-    - 已有映射（platform_id 已在 dealer 表中）：更新 platform_name
-    - 未映射：尝试模糊匹配，匹配成功则绑定，失败则记入 pending 列表（不自动创建）
+    未匹配的进 pending 列表，由人工在匹配工作台处理。
+    已标记跳过的经销商（dealer_skip表）不参与处理。
     返回统计 {matched, fuzzy_matched, pending, total}
     """
     db: Session = db_factory()
     stats = {"matched": 0, "fuzzy_matched": 0, "pending": 0, "total": 0}
-    pending_dealers = []  # 未映射的经销商信息列表
+    pending_dealers = []
     try:
+        # 加载跳过列表
+        skipped = db.query(DealerSkip.platform, DealerSkip.platform_dealer_id).all()
+        skip_set = {(s.platform, str(s.platform_dealer_id)) for s in skipped}
+
         # 加载 unified 全量经销商 + 构建索引
         all_dealers = db.query(Dealer).all()
         ah_id_idx = {d.autohome_dealer_id: d for d in all_dealers if d.autohome_dealer_id}
@@ -232,13 +237,14 @@ def sync_dealers(db_factory, task_id: int = None) -> dict:
         if task_id:
             ah_q = ah_q.filter(AhDealer.task_id == task_id)
         for ah in ah_q.all():
+            if ("autohome", str(ah.ah_dealer_id)) in skip_set:
+                continue
             stats["total"] += 1
             target = ah_id_idx.get(ah.ah_dealer_id)
             if target:
                 target.autohome_name = ah.name
                 stats["matched"] += 1
                 continue
-            # 模糊匹配
             target = _fuzzy_find(ah.name, ah.city, all_dealers, "autohome_dealer_id")
             if target:
                 target.autohome_dealer_id = ah.ah_dealer_id
@@ -261,6 +267,8 @@ def sync_dealers(db_factory, task_id: int = None) -> dict:
         if task_id:
             dcd_q = dcd_q.filter(DcdDealer.task_id == task_id)
         for dcd in dcd_q.all():
+            if ("dongchedi", str(dcd.dcd_dealer_id)) in skip_set:
+                continue
             stats["total"] += 1
             target = dcd_id_idx.get(dcd.dcd_dealer_id)
             if target:
@@ -289,6 +297,8 @@ def sync_dealers(db_factory, task_id: int = None) -> dict:
         if task_id:
             yc_q = yc_q.filter(YcDealer.task_id == task_id)
         for yc in yc_q.all():
+            if ("yiche", str(yc.yc_dealer_id)) in skip_set:
+                continue
             stats["total"] += 1
             target = yc_id_idx.get(yc.yc_dealer_id)
             if target:
@@ -323,8 +333,8 @@ def sync_dealers(db_factory, task_id: int = None) -> dict:
     stats["pending_dealers"] = pending_dealers
     logger.info(
         f"[sync_dealers] 完成: matched={stats['matched']} "
-        f"fuzzy={stats['fuzzy_matched']} pending={stats['pending']} "
-        f"total={stats['total']}"
+        f"fuzzy={stats['fuzzy_matched']} "
+        f"pending={stats['pending']} total={stats['total']}"
     )
     return stats
 
@@ -351,13 +361,15 @@ def _fuzzy_find(name: str, city: str, all_dealers: list, platform_id_field: str 
 
 
 def _update_match_status(dealer: Dealer):
-    """根据已有平台ID数量更新匹配状态"""
+    """根据已有平台ID数量更新匹配状态（>=3 才算 auto_matched）"""
+    if dealer.match_status == "manual_matched":
+        return  # 手动匹配不被自动逻辑覆盖
     count = sum([
         bool(dealer.autohome_dealer_id),
         bool(dealer.dongchedi_dealer_id),
         bool(dealer.yiche_dealer_id),
     ])
-    if count >= 2:
+    if count >= 3:
         dealer.match_status = "auto_matched"
 
 
