@@ -631,33 +631,30 @@ def unlink_dealer(dealer_id: int, platform: str, db: Session = Depends(get_db)):
 
 @router.get("/dealers/workbench/progress")
 def workbench_progress(db: Session = Depends(get_db)):
-    """匹配工作台进度：按城市统计跨平台覆盖情况"""
-    all_dealers = db.query(Dealer).filter(Dealer.is_active == True).all()
+    """匹配工作台进度：按城市统计待处理 origin dealer 数量"""
+    all_dealers = db.query(Dealer).all()
+    ah_mapped = {d.autohome_dealer_id for d in all_dealers if d.autohome_dealer_id}
+    dcd_mapped = {d.dongchedi_dealer_id for d in all_dealers if d.dongchedi_dealer_id}
+    yc_mapped = {d.yiche_dealer_id for d in all_dealers if d.yiche_dealer_id}
 
-    city_stats = {}
-    for d in all_dealers:
-        city = d.city or "未知"
-        if city not in city_stats:
-            city_stats[city] = {"total": 0, "full": 0, "partial": 0,
-                                "ah": 0, "dcd": 0, "yc": 0}
-        s = city_stats[city]
-        s["total"] += 1
-        has_ah = bool(d.autohome_dealer_id)
-        has_dcd = bool(d.dongchedi_dealer_id)
-        has_yc = bool(d.yiche_dealer_id)
-        count = sum([has_ah, has_dcd, has_yc])
-        if count >= 3:
-            s["full"] += 1
-        else:
-            s["partial"] += 1
-        if has_ah: s["ah"] += 1
-        if has_dcd: s["dcd"] += 1
-        if has_yc: s["yc"] += 1
+    city_pending = {}
 
-    result = []
-    for city_name, s in city_stats.items():
-        result.append({"city": city_name, **s})
-    result.sort(key=lambda x: x["partial"], reverse=True)
+    def _count_pending(model, id_field, mapped_set):
+        pids_by_city = db.query(model.city, getattr(model, id_field)).filter(
+            model.city.isnot(None)
+        ).distinct().all()
+        for city_name, pid in pids_by_city:
+            if not city_name or pid is None:
+                continue
+            if pid not in mapped_set:
+                city_pending[city_name] = city_pending.get(city_name, 0) + 1
+
+    _count_pending(AhDealer, "ah_dealer_id", ah_mapped)
+    _count_pending(DcdDealer, "dcd_dealer_id", dcd_mapped)
+    _count_pending(YcDealer, "yc_dealer_id", yc_mapped)
+
+    result = [{"city": city, "pending": count} for city, count in city_pending.items()]
+    result.sort(key=lambda x: x["pending"], reverse=True)
     return result
 
 
