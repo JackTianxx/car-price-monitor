@@ -9,7 +9,7 @@ from app.models import (
     AhCarSpec, AhDealer, AhPrice, DcdCarSpec, DcdDealer, DcdPrice,
     YcCarSpec, YcDealer, YcPrice, ApiCallLog,
 )
-from app.orchestrator import run_collect, run_prepare
+from app.orchestrator import run_full
 from app.scrapers.base import _breakers, _limiters
 from app.scrapers.search import (
     discover_all_platform_ids,
@@ -112,21 +112,21 @@ async def add_series(
         except Exception:
             pass
 
-    # 自动触发 prepare 任务
-    prep_task = CrawlTask(
+    # 自动触发采集任务
+    auto_task = CrawlTask(
         series_name=s.name,
         series_id=s.id,
         source="autohome,dongchedi,yiche",
         scope="single",
-        task_type="prepare",
+        task_type="full",
         status="pending",
     )
-    db.add(prep_task)
+    db.add(auto_task)
     db.commit()
-    db.refresh(prep_task)
-    asyncio.create_task(run_prepare(prep_task.id, SessionLocal, ["autohome", "dongchedi", "yiche"]))
+    db.refresh(auto_task)
+    asyncio.create_task(run_full(auto_task.id, SessionLocal, ["autohome", "dongchedi", "yiche"]))
 
-    return {"id": s.id, "message": f"已添加「{name}」", "discovered": discovered, "prep_task_id": prep_task.id}
+    return {"id": s.id, "message": f"已添加「{name}」", "discovered": discovered, "task_id": auto_task.id}
 
 
 @router.put("/series/{series_id}")
@@ -475,12 +475,6 @@ def unmatch_dealer(dealer_id: int, db: Session = Depends(get_db)):
 @router.get("/dealers/workbench")
 def dealer_workbench(city: str, db: Session = Depends(get_db)):
     """经销商匹配工作台：按城市展示三平台 origin 经销商 + 统一经销商"""
-    from app.models import DealerSkip
-
-    # 已跳过的集合
-    skipped = db.query(DealerSkip).all()
-    skip_set = {(s.platform, str(s.platform_dealer_id)) for s in skipped}
-
     # 已映射的平台ID集合
     dealers = db.query(Dealer).filter(Dealer.city == city).all()
     ah_mapped = {d.autohome_dealer_id for d in dealers if d.autohome_dealer_id}
@@ -501,7 +495,6 @@ def dealer_workbench(city: str, db: Session = Depends(get_db)):
                 "short_name": getattr(r, "short_name", ""),
                 "address": getattr(r, "address", None),
                 "is_mapped": getattr(r, id_field) in mapped_set,
-                "is_skipped": (platform, pid) in skip_set,
                 "unified_dealer_id": next(
                     (d.id for d in dealers if getattr(d, f"{platform}_dealer_id") == getattr(r, id_field)),
                     None
@@ -589,30 +582,36 @@ def create_and_link_dealer(
     return {"ok": True, "dealer_id": new_dealer.id}
 
 
-@router.post("/dealers/skip")
-def skip_dealer(platform: str, platform_dealer_id: str, reason: str = "",
-                db: Session = Depends(get_db)):
-    """标记 origin 经销商为跳过"""
-    from app.models import DealerSkip
-    from sqlalchemy.dialects.mysql import insert as mysql_insert
-    stmt = mysql_insert(DealerSkip).values(
-        platform=platform, platform_dealer_id=platform_dealer_id, reason=reason
-    ).on_duplicate_key_update(reason=reason)
-    db.execute(stmt)
-    db.commit()
-    return {"ok": True}
-
 
 @router.get("/dealers/workbench/progress")
 def workbench_progress(db: Session = Depends(get_db)):
-    """匹配工作台进度：按城市统计"""
-    cities = db.query(Dealer.city, func.count(Dealer.id)).group_by(Dealer.city).all()
+    """匹配工作台进度：按城市统计跨平台覆盖情况"""
+    all_dealers = db.query(Dealer).filter(Dealer.is_active == True).all()
+
+    city_stats = {}
+    for d in all_dealers:
+        city = d.city or "未知"
+        if city not in city_stats:
+            city_stats[city] = {"total": 0, "full": 0, "partial": 0,
+                                "ah": 0, "dcd": 0, "yc": 0}
+        s = city_stats[city]
+        s["total"] += 1
+        has_ah = bool(d.autohome_dealer_id)
+        has_dcd = bool(d.dongchedi_dealer_id)
+        has_yc = bool(d.yiche_dealer_id)
+        count = sum([has_ah, has_dcd, has_yc])
+        if count >= 3:
+            s["full"] += 1
+        else:
+            s["partial"] += 1
+        if has_ah: s["ah"] += 1
+        if has_dcd: s["dcd"] += 1
+        if has_yc: s["yc"] += 1
+
     result = []
-    for city_name, count in cities:
-        if not city_name:
-            continue
-        result.append({"city": city_name, "dealer_count": count})
-    result.sort(key=lambda x: x["dealer_count"], reverse=True)
+    for city_name, s in city_stats.items():
+        result.append({"city": city_name, **s})
+    result.sort(key=lambda x: x["partial"], reverse=True)
     return result
 
 
@@ -660,30 +659,7 @@ async def start_crawl(
     scope: str = "single",
     db: Session = Depends(get_db),
 ):
-    """启动报价采集任务（prices + sync）"""
-    source_list = [s.strip() for s in sources.split(",") if s.strip()]
-    task = CrawlTask(
-        series_name=series_name,
-        source=",".join(source_list),
-        scope=scope,
-        task_type="collect",
-    )
-    db.add(task)
-    db.commit()
-    db.refresh(task)
-
-    asyncio.create_task(run_collect(task.id, SessionLocal, source_list))
-    return {"task_id": task.id, "message": f"已启动「{series_name}」采集任务 (sources={','.join(source_list)})"}
-
-
-@router.post("/crawl/prepare")
-async def start_prepare(
-    series_name: str = "全量",
-    sources: str = "autohome,dongchedi,yiche",
-    scope: str = "all",
-    db: Session = Depends(get_db),
-):
-    """触发数据准备任务（采集 specs + dealers + sync）"""
+    """启动采集任务（specs → sync_specs → prices → sync_dealers → sync_prices）"""
     source_list = [s.strip() for s in sources.split(",") if s.strip()]
     series_id = None
     if scope == "single" and series_name != "全量":
@@ -694,17 +670,16 @@ async def start_prepare(
     task = CrawlTask(
         series_name=series_name,
         series_id=series_id,
-        source=sources,
+        source=",".join(source_list),
         scope=scope,
-        task_type="prepare",
-        status="pending",
+        task_type="full",
     )
     db.add(task)
     db.commit()
     db.refresh(task)
 
-    asyncio.create_task(run_prepare(task.id, SessionLocal, source_list))
-    return {"task_id": task.id}
+    asyncio.create_task(run_full(task.id, SessionLocal, source_list))
+    return {"task_id": task.id, "message": f"已启动「{series_name}」采集任务 (sources={','.join(source_list)})"}
 
 
 @router.get("/crawl/status/{task_id}")

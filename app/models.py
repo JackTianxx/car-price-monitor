@@ -103,18 +103,6 @@ class Dealer(Base):
     )
 
 
-class DealerSkip(Base):
-    """经销商跳过标记（匹配工作台中标记为不需要关联的 origin 经销商）"""
-    __tablename__ = "dealer_skip"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    platform = Column(String(20), nullable=False, comment="autohome/dongchedi/yiche")
-    platform_dealer_id = Column(String(50), nullable=False, comment="平台经销商ID")
-    reason = Column(String(100), comment="跳过原因")
-    created_at = Column(DateTime, default=_cn_now)
-    __table_args__ = (
-        UniqueConstraint("platform", "platform_dealer_id", name="uk_skip_platform_dealer"),
-    )
-
 
 class DealerPrice(Base):
     """经销商报价明细表"""

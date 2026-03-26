@@ -16,7 +16,7 @@ from sqlalchemy import func
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 
 from app.models import (
-    CarSpec, Dealer, DealerPrice, DealerSkip,
+    CarSpec, Dealer, DealerPrice,
     AhCarSpec, AhDealer, AhPrice,
     DcdCarSpec, DcdDealer, DcdPrice,
     YcCarSpec, YcDealer, YcPrice,
@@ -213,32 +213,51 @@ def _match_spec(
 # ========== sync_dealers ==========
 
 def sync_dealers(db_factory, task_id: int = None) -> dict:
-    """跨平台经销商映射同步。
-    未匹配的进 pending 列表，由人工在匹配工作台处理。
-    已标记跳过的经销商（dealer_skip表）不参与处理。
-    返回统计 {matched, fuzzy_matched, pending, total}
+    """跨平台经销商匹配同步。
+    处理顺序 AH → DCD → YC，未匹配时自动创建 unified dealer 并实时加入索引，
+    后续平台可立即模糊匹配到前面创建的 dealer，实现跨平台自动关联。
+    返回统计 {matched, fuzzy_matched, created, total}
     """
-    db: Session = db_factory()
-    stats = {"matched": 0, "fuzzy_matched": 0, "pending": 0, "total": 0}
-    pending_dealers = []
-    try:
-        # 加载跳过列表
-        skipped = db.query(DealerSkip.platform, DealerSkip.platform_dealer_id).all()
-        skip_set = {(s.platform, str(s.platform_dealer_id)) for s in skipped}
+    from app.scrapers.db_ops import extract_short_name
 
+    db: Session = db_factory()
+    stats = {"matched": 0, "fuzzy_matched": 0, "created": 0, "total": 0}
+    try:
         # 加载 unified 全量经销商 + 构建索引
         all_dealers = db.query(Dealer).all()
         ah_id_idx = {d.autohome_dealer_id: d for d in all_dealers if d.autohome_dealer_id}
         dcd_id_idx = {d.dongchedi_dealer_id: d for d in all_dealers if d.dongchedi_dealer_id}
         yc_id_idx = {d.yiche_dealer_id: d for d in all_dealers if d.yiche_dealer_id}
 
+        def _create_dealer(name, city, province, dealer_type, platform, platform_id):
+            """自动创建 unified dealer 并加入内存索引"""
+            new_d = Dealer(
+                name=name,
+                short_name=extract_short_name(name),
+                province=province or "",
+                city=city or "",
+                dealer_type=dealer_type or "4S店",
+                match_status="unmatched",
+                is_active=True,
+            )
+            field_map = {
+                "autohome": ("autohome_dealer_id", "autohome_name"),
+                "dongchedi": ("dongchedi_dealer_id", "dongchedi_name"),
+                "yiche": ("yiche_dealer_id", "yiche_name"),
+            }
+            id_field, name_field = field_map[platform]
+            setattr(new_d, id_field, platform_id)
+            setattr(new_d, name_field, name)
+            db.add(new_d)
+            db.flush()  # 获取 id，让后续 fuzzy_match 能找到
+            all_dealers.append(new_d)
+            return new_d
+
         # 处理汽车之家经销商
         ah_q = db.query(AhDealer)
         if task_id:
             ah_q = ah_q.filter(AhDealer.task_id == task_id)
         for ah in ah_q.all():
-            if ("autohome", str(ah.ah_dealer_id)) in skip_set:
-                continue
             stats["total"] += 1
             target = ah_id_idx.get(ah.ah_dealer_id)
             if target:
@@ -253,22 +272,19 @@ def sync_dealers(db_factory, task_id: int = None) -> dict:
                 _update_match_status(target)
                 stats["fuzzy_matched"] += 1
             else:
-                pending_dealers.append({
-                    "platform": "autohome",
-                    "platform_dealer_id": str(ah.ah_dealer_id),
-                    "name": ah.name,
-                    "city": ah.city,
-                    "province": ah.province,
-                })
-                stats["pending"] += 1
+                new_d = _create_dealer(
+                    ah.name, ah.city, ah.province,
+                    getattr(ah, "dealer_type", "4S店"),
+                    "autohome", ah.ah_dealer_id,
+                )
+                ah_id_idx[ah.ah_dealer_id] = new_d
+                stats["created"] += 1
 
         # 处理懂车帝经销商
         dcd_q = db.query(DcdDealer)
         if task_id:
             dcd_q = dcd_q.filter(DcdDealer.task_id == task_id)
         for dcd in dcd_q.all():
-            if ("dongchedi", str(dcd.dcd_dealer_id)) in skip_set:
-                continue
             stats["total"] += 1
             target = dcd_id_idx.get(dcd.dcd_dealer_id)
             if target:
@@ -283,22 +299,19 @@ def sync_dealers(db_factory, task_id: int = None) -> dict:
                 _update_match_status(target)
                 stats["fuzzy_matched"] += 1
             else:
-                pending_dealers.append({
-                    "platform": "dongchedi",
-                    "platform_dealer_id": dcd.dcd_dealer_id,
-                    "name": dcd.name,
-                    "city": dcd.city,
-                    "province": dcd.province,
-                })
-                stats["pending"] += 1
+                new_d = _create_dealer(
+                    dcd.name, dcd.city, dcd.province,
+                    getattr(dcd, "dealer_type", "4S店"),
+                    "dongchedi", dcd.dcd_dealer_id,
+                )
+                dcd_id_idx[dcd.dcd_dealer_id] = new_d
+                stats["created"] += 1
 
         # 处理易车网经销商
         yc_q = db.query(YcDealer)
         if task_id:
             yc_q = yc_q.filter(YcDealer.task_id == task_id)
         for yc in yc_q.all():
-            if ("yiche", str(yc.yc_dealer_id)) in skip_set:
-                continue
             stats["total"] += 1
             target = yc_id_idx.get(yc.yc_dealer_id)
             if target:
@@ -313,14 +326,13 @@ def sync_dealers(db_factory, task_id: int = None) -> dict:
                 _update_match_status(target)
                 stats["fuzzy_matched"] += 1
             else:
-                pending_dealers.append({
-                    "platform": "yiche",
-                    "platform_dealer_id": yc.yc_dealer_id,
-                    "name": yc.name,
-                    "city": yc.city,
-                    "province": yc.province,
-                })
-                stats["pending"] += 1
+                new_d = _create_dealer(
+                    yc.name, yc.city, yc.province,
+                    getattr(yc, "dealer_type", ""),
+                    "yiche", yc.yc_dealer_id,
+                )
+                yc_id_idx[yc.yc_dealer_id] = new_d
+                stats["created"] += 1
 
         db.commit()
     except Exception as e:
@@ -330,11 +342,10 @@ def sync_dealers(db_factory, task_id: int = None) -> dict:
     finally:
         db.close()
 
-    stats["pending_dealers"] = pending_dealers
     logger.info(
         f"[sync_dealers] 完成: matched={stats['matched']} "
         f"fuzzy={stats['fuzzy_matched']} "
-        f"pending={stats['pending']} total={stats['total']}"
+        f"created={stats['created']} total={stats['total']}"
     )
     return stats
 
@@ -361,7 +372,7 @@ def _fuzzy_find(name: str, city: str, all_dealers: list, platform_id_field: str 
 
 
 def _update_match_status(dealer: Dealer):
-    """根据已有平台ID数量更新匹配状态（>=3 才算 auto_matched）"""
+    """根据已有平台ID数量更新匹配状态（>=2 即 auto_matched）"""
     if dealer.match_status == "manual_matched":
         return  # 手动匹配不被自动逻辑覆盖
     count = sum([
@@ -369,7 +380,7 @@ def _update_match_status(dealer: Dealer):
         bool(dealer.dongchedi_dealer_id),
         bool(dealer.yiche_dealer_id),
     ])
-    if count >= 3:
+    if count >= 2:
         dealer.match_status = "auto_matched"
 
 
