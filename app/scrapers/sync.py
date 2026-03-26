@@ -12,7 +12,7 @@ from datetime import date
 from difflib import SequenceMatcher
 
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, delete as sa_delete
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 
 from app.models import (
@@ -393,6 +393,10 @@ def sync_prices(db_factory, crawl_date: date, task_id: int = None) -> dict:
     db: Session = db_factory()
     stats = {"synced": 0, "skipped_spec": 0, "skipped_dealer": 0, "total": 0}
     try:
+        # 删除当天全量记录，重新写入（避免映射变更后残留冗余数据）
+        db.execute(sa_delete(DealerPrice).where(DealerPrice.crawl_date == crawl_date))
+        db.flush()
+
         # 构建映射表
         spec_ah_map = {s.autohome_spec_id: s for s in db.query(CarSpec).filter(CarSpec.autohome_spec_id.isnot(None)).all()}
         spec_dcd_map = {s.dongchedi_car_id: s for s in db.query(CarSpec).filter(CarSpec.dongchedi_car_id.isnot(None)).all()}
