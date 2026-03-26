@@ -945,6 +945,53 @@
                     </el-table>
                 </el-dialog>
 
+                <!-- 经销商详情弹窗 -->
+                <el-dialog v-model="dealerDetailVisible" title="经销商详情" width="700px">
+                    <template v-if="dealerDetailData">
+                        <el-descriptions :column="3" size="small" border style="margin-bottom:16px">
+                            <el-descriptions-item label="名称" :span="2">{{ dealerDetailData.name }}</el-descriptions-item>
+                            <el-descriptions-item label="简称">{{ dealerDetailData.short_name || '-' }}</el-descriptions-item>
+                            <el-descriptions-item label="省份">{{ dealerDetailData.province || '-' }}</el-descriptions-item>
+                            <el-descriptions-item label="城市">{{ dealerDetailData.city || '-' }}</el-descriptions-item>
+                            <el-descriptions-item label="类型">{{ dealerDetailData.dealer_type || '-' }}</el-descriptions-item>
+                            <el-descriptions-item label="匹配状态">
+                                <el-tag :type="dealerDetailData.match_status === 'unmatched' ? 'info' : (dealerDetailData.match_status === 'auto_matched' ? 'success' : 'warning')" size="small">
+                                    {{ {unmatched:'未匹配', auto_matched:'自动匹配', manual_matched:'手动匹配'}[dealerDetailData.match_status] }}
+                                </el-tag>
+                            </el-descriptions-item>
+                        </el-descriptions>
+
+                        <div style="font-size:13px;font-weight:600;margin-bottom:10px;color:var(--text-primary)">三平台映射详情</div>
+                        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">
+                            <div v-for="p in [{key:'autohome',label:'汽车之家',type:'success'},{key:'dongchedi',label:'懂车帝',type:'warning'},{key:'yiche',label:'易车网',type:'danger'}]"
+                                 :key="p.key"
+                                 style="border:1px solid var(--border);border-radius:6px;padding:12px">
+                                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+                                    <el-tag :type="p.type" size="small" effect="dark">{{ p.label }}</el-tag>
+                                    <el-tag v-if="dealerDetailData.platforms[p.key]" type="success" size="small" effect="plain">已关联</el-tag>
+                                    <el-tag v-else type="info" size="small" effect="plain">未关联</el-tag>
+                                </div>
+                                <template v-if="dealerDetailData.platforms[p.key]">
+                                    <div style="font-size:11px;color:var(--text-secondary);margin-bottom:4px">
+                                        平台ID: <span style="color:var(--text-primary)">{{ dealerDetailData.platforms[p.key].platform_id }}</span>
+                                    </div>
+                                    <div style="font-size:11px;color:var(--text-secondary);margin-bottom:4px">
+                                        平台名称: <span style="color:var(--text-primary)">{{ dealerDetailData.platforms[p.key].name }}</span>
+                                    </div>
+                                    <div v-if="dealerDetailData.platforms[p.key].address" style="font-size:11px;color:var(--text-secondary)">
+                                        地址: <span style="color:var(--text-primary)">{{ dealerDetailData.platforms[p.key].address }}</span>
+                                    </div>
+                                    <div v-else-if="p.key !== 'yiche'" style="font-size:11px;color:#c0c4cc">地址: 暂无</div>
+                                </template>
+                                <div v-else style="text-align:center;padding:10px 0">
+                                    <div style="color:#c0c4cc;font-size:12px;margin-bottom:6px">暂未关联此平台</div>
+                                    <el-button type="primary" text size="small" @click="dealerDetailVisible=false;openBindDialogForPlatform(dealerDetailData.id, p.key)">手动绑定</el-button>
+                                </div>
+                            </div>
+                        </div>
+                    </template>
+                </el-dialog>
+
                 <div class="card">
                     <div class="card-title"><span>经销商列表</span></div>
                     <div class="filter-bar">
@@ -965,56 +1012,44 @@
                     </div>
 
                     <el-table :data="dealers.data" stripe size="small" v-loading="dealers.loading">
-                        <el-table-column type="expand">
-                            <template #default="{row}">
-                                <div style="padding:12px 20px">
-                                    <el-descriptions :column="3" size="small" border>
-                                        <el-descriptions-item label="汽车之家">
-                                            <template v-if="row.autohome_dealer_id">
-                                                <el-tag type="success" size="small" effect="plain">ID: {{ row.autohome_dealer_id }}</el-tag>
-                                                <span style="margin-left:4px">{{ row.autohome_name }}</span>
-                                            </template>
-                                            <span v-else style="color:#c0c4cc">未关联</span>
-                                        </el-descriptions-item>
-                                        <el-descriptions-item label="懂车帝">
-                                            <template v-if="row.dongchedi_dealer_id">
-                                                <el-tag type="warning" size="small" effect="plain">ID: {{ row.dongchedi_dealer_id }}</el-tag>
-                                                <span style="margin-left:4px">{{ row.dongchedi_name }}</span>
-                                            </template>
-                                            <span v-else style="color:#c0c4cc">未关联</span>
-                                        </el-descriptions-item>
-                                        <el-descriptions-item label="易车网">
-                                            <template v-if="row.yiche_dealer_id">
-                                                <el-tag type="danger" size="small" effect="plain">ID: {{ row.yiche_dealer_id }}</el-tag>
-                                                <span style="margin-left:4px">{{ row.yiche_name }}</span>
-                                            </template>
-                                            <span v-else style="color:#c0c4cc">未关联</span>
-                                        </el-descriptions-item>
-                                    </el-descriptions>
-                                </div>
-                            </template>
-                        </el-table-column>
-                        <el-table-column prop="name" label="经销商名称" min-width="200" show-overflow-tooltip></el-table-column>
-                        <el-table-column prop="province" label="省份" width="65"></el-table-column>
-                        <el-table-column prop="city" label="城市" width="65"></el-table-column>
+                        <el-table-column prop="name" label="经销商名称" min-width="180" show-overflow-tooltip></el-table-column>
+                        <el-table-column prop="province" label="省份" width="60"></el-table-column>
+                        <el-table-column prop="city" label="城市" width="60"></el-table-column>
                         <el-table-column prop="dealer_type" label="类型" width="55"></el-table-column>
-                        <el-table-column label="平台覆盖" width="120">
+                        <el-table-column label="汽车之家" width="80" align="center">
                             <template #default="{row}">
-                                <el-tag v-if="row.autohome_dealer_id" size="small" type="success" effect="dark" style="margin:1px">家</el-tag>
-                                <el-tag v-if="row.dongchedi_dealer_id" size="small" type="warning" effect="dark" style="margin:1px">懂</el-tag>
-                                <el-tag v-if="row.yiche_dealer_id" size="small" type="danger" effect="dark" style="margin:1px">易</el-tag>
-                                <span v-if="!row.autohome_dealer_id && !row.dongchedi_dealer_id && !row.yiche_dealer_id" style="color:#c0c4cc">-</span>
+                                <el-tooltip v-if="row.autohome_dealer_id" :content="'ID:'+row.autohome_dealer_id" placement="top">
+                                    <el-tag type="success" size="small" effect="dark">家</el-tag>
+                                </el-tooltip>
+                                <span v-else style="color:#c0c4cc">—</span>
                             </template>
                         </el-table-column>
-                        <el-table-column prop="match_status" label="匹配" width="75">
+                        <el-table-column label="懂车帝" width="70" align="center">
+                            <template #default="{row}">
+                                <el-tooltip v-if="row.dongchedi_dealer_id" :content="'ID:'+row.dongchedi_dealer_id" placement="top">
+                                    <el-tag type="warning" size="small" effect="dark">懂</el-tag>
+                                </el-tooltip>
+                                <span v-else style="color:#c0c4cc">—</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="易车网" width="70" align="center">
+                            <template #default="{row}">
+                                <el-tooltip v-if="row.yiche_dealer_id" :content="'ID:'+row.yiche_dealer_id" placement="top">
+                                    <el-tag type="danger" size="small" effect="dark">易</el-tag>
+                                </el-tooltip>
+                                <span v-else style="color:#c0c4cc">—</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column prop="match_status" label="状态" width="70">
                             <template #default="{row}">
                                 <el-tag :type="row.match_status === 'unmatched' ? 'info' : (row.match_status === 'auto_matched' ? 'success' : 'warning')" size="small" effect="dark">
                                     {{ {unmatched:'未匹配', auto_matched:'自动', manual_matched:'手动'}[row.match_status] || row.match_status }}
                                 </el-tag>
                             </template>
                         </el-table-column>
-                        <el-table-column label="操作" width="70" align="center">
+                        <el-table-column label="操作" width="110" align="center">
                             <template #default="{row}">
+                                <el-button type="primary" text size="small" @click="openDealerDetail(row.id)">详情</el-button>
                                 <el-button v-if="row.match_status !== 'unmatched'" type="danger" text size="small" @click="unmatchDealer(row.id)">取消</el-button>
                             </template>
                         </el-table-column>
@@ -1925,6 +1960,27 @@ const app = createApp({
             loadDealers();
         }
 
+        // ========== 经销商详情 ==========
+        const dealerDetailVisible = ref(false);
+        const dealerDetailData = ref(null);
+
+        async function openDealerDetail(dealerId) {
+            const res = await fetch(`/api/dealers/${dealerId}/detail`).then(r => r.json());
+            if (res.error) {
+                ElementPlus.ElMessage.error(res.error);
+                return;
+            }
+            dealerDetailData.value = res;
+            dealerDetailVisible.value = true;
+        }
+
+        function openBindDialogForPlatform(dealerId, platform) {
+            pendingFilter.platform = platform;
+            pendingFilter.city = '';
+            loadPendingDealers();
+            ElementPlus.ElMessage.info(`请在待审核列表中找到要绑定的${({autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'})[platform]}经销商，点击"绑定已有"操作`);
+        }
+
         // ========== 待审核经销商 ==========
         const pendingDealers = reactive({ data: [], total: 0 });
         const pendingFilter = reactive({ platform: '', city: '', page: 1 });
@@ -2132,7 +2188,7 @@ const app = createApp({
             crawl, crawlHistory, startCrawl, onScopeChange, statusTagType, loadCrawlHistory,
             phaseLabels, scraperKey, scraperLabel, scraperTagType, scraperColor,
             schedule, scheduleTimeStr, toggleSchedule, updateScheduleTime,
-            dealerFilter, dealers, dealerStats, loadDealers, loadDealerStats, unmatchDealer, deleteSeries,
+            dealerFilter, dealers, dealerStats, loadDealers, loadDealerStats, unmatchDealer, dealerDetailVisible, dealerDetailData, openDealerDetail, openBindDialogForPlatform, deleteSeries,
             pendingDealers, pendingFilter, loadPendingDealers, showCreateDialog, createForm, openCreateDialog, doCreateAndBind, showBindDialog, bindTarget, bindSearchKey, bindCandidates, openBindDialog, searchBindCandidates, doBindToExisting,
             verifyTab, matrixDate, matrixData, matrixTotals, loadMatrix, drillDown, drillVisible, drillTitle, drillData, drillPage, drillSize, loadDrillPage,
             priceFilter, prices, loadPrices, filterSeries, filterCityTree, filterDates,
