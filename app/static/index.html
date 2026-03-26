@@ -1,454 +1,2144 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>汽车报价监测系统</title>
-<link href="https://cdn.bootcdn.net/ajax/libs/element-plus/2.9.1/index.css" rel="stylesheet">
-<script src="https://cdn.bootcdn.net/ajax/libs/vue/3.5.13/vue.global.prod.js"></script>
-<script src="https://cdn.bootcdn.net/ajax/libs/element-plus/2.9.1/index.full.min.js"></script>
-<style>
-*, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f0f2f5; }
-.header { background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%); color: #fff; padding: 20px 40px; display: flex; align-items: center; justify-content: space-between; }
-.header h1 { font-size: 22px; font-weight: 600; margin: 0; }
-.header .sub { font-size: 13px; color: rgba(255,255,255,0.6); margin-top: 4px; }
-.main { max-width: 1400px; margin: 20px auto; padding: 0 20px; }
-.tabs { display: flex; gap: 4px; margin-bottom: 20px; background: #fff; border-radius: 12px; padding: 6px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
-.tab { padding: 10px 24px; border-radius: 8px; cursor: pointer; font-size: 14px; color: #606266; transition: all 0.2s; }
-.tab:hover { color: #409eff; }
-.tab.active { background: #409eff; color: #fff; font-weight: 600; }
-.stats-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; margin-bottom: 20px; }
-.stat-card { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
-.stat-card .label { font-size: 13px; color: #909399; margin-bottom: 8px; }
-.stat-card .value { font-size: 28px; font-weight: 700; color: #303133; }
-.stat-card .value.blue { color: #409eff; }
-.stat-card .value.green { color: #67c23a; }
-.stat-card .value.orange { color: #e6a23c; }
-.stat-card .value.red { color: #f56c6c; }
-.stat-card .source-tags { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
-.stat-card .source-tag { font-size: 11px; padding: 2px 8px; border-radius: 4px; background: #f0f2f5; color: #606266; }
-.card { background: #fff; border-radius: 12px; padding: 24px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
-.card-title { font-size: 16px; font-weight: 600; color: #303133; margin-bottom: 16px; display: flex; align-items: center; gap: 8px; }
-.crawl-box { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
-.task-progress { margin-top: 16px; padding: 16px; background: #f5f7fa; border-radius: 8px; }
-.task-progress .status { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.filter-row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
-.price-cell { font-weight: 600; }
-.discount-tag { color: #f56c6c; font-weight: 600; }
-.province-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.province-bar .bar { height: 20px; background: linear-gradient(90deg, #409eff, #67c23a); border-radius: 4px; min-width: 4px; transition: width 0.3s; }
-.province-bar .name { width: 60px; text-align: right; font-size: 13px; color: #606266; }
-.province-bar .info { font-size: 12px; color: #909399; margin-left: 4px; }
-.history-item { padding: 10px 0; border-bottom: 1px solid #f0f0f0; display: flex; justify-content: space-between; align-items: center; }
-.history-item:last-child { border: none; }
-.data-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.data-table th { background: #fafafa; color: #606266; font-weight: 600; text-align: left; padding: 12px 8px; border-bottom: 2px solid #ebeef5; white-space: nowrap; }
-.data-table td { padding: 10px 8px; border-bottom: 1px solid #ebeef5; color: #303133; }
-.data-table tbody tr:hover { background: #f5f7fa; }
-.data-table tbody tr:nth-child(even) { background: #fafafa; }
-.data-table tbody tr:nth-child(even):hover { background: #f0f2f5; }
-.series-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.series-table th { background: #fafafa; color: #606266; font-weight: 600; text-align: left; padding: 10px 8px; border-bottom: 2px solid #ebeef5; }
-.series-table td { padding: 8px; border-bottom: 1px solid #ebeef5; }
-.series-table tbody tr:hover { background: #f5f7fa; }
-.badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; }
-.badge.own { background: #e1f3d8; color: #67c23a; }
-.badge.competitor { background: #fde2e2; color: #f56c6c; }
-.badge.autohome { background: #e6f1fc; color: #409eff; }
-.badge.dongchedi { background: #fdf6ec; color: #e6a23c; }
-.badge.yiche { background: #f0f9eb; color: #67c23a; }
-.badge.spec { background: #ecf5ff; color: #409eff; font-size: 11px; }
-.badge.series-level { background: #f0f2f5; color: #909399; font-size: 11px; }
-.source-check { display: flex; gap: 16px; align-items: center; }
-.source-check label { display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 14px; }
-</style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>汽车报价监测系统</title>
+    <link rel="stylesheet" href="/static/element-plus.css">
+    <style>
+        :root {
+            --bg: #f5f6f8;
+            --card-bg: #ffffff;
+            --text-primary: #2d3748;
+            --text-secondary: #718096;
+            --text-muted: #a0aec0;
+            --border: #e2e8f0;
+            --shadow: 0 1px 3px rgba(0,0,0,0.06);
+            --shadow-hover: 0 4px 12px rgba(0,0,0,0.08);
+            --radius: 8px;
+            --accent: #5a67d8;
+            --accent-light: #f0f1fa;
+            --green: #48bb78;
+            --orange: #ed8936;
+            --red: #e53e3e;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            background: var(--bg); color: var(--text-primary);
+            font-size: 13px;
+        }
+
+        /* ===== Header ===== */
+        .app-header {
+            background: linear-gradient(135deg, #2d3748 0%, #4a5568 100%);
+            color: #fff; padding: 14px 28px;
+            display: flex; align-items: center; justify-content: space-between;
+            box-shadow: 0 1px 8px rgba(0,0,0,0.15);
+        }
+        .app-header h1 { font-size: 16px; font-weight: 600; letter-spacing: 1px; }
+        .app-header .subtitle { font-size: 11px; color: rgba(255,255,255,0.5); margin-top: 2px; }
+        .header-right { font-size: 11px; color: rgba(255,255,255,0.45); text-align: right; }
+        .header-right .date-val { font-size: 14px; color: #e2e8f0; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+        /* ===== Main ===== */
+        .main-container { max-width: 1480px; margin: 16px auto; padding: 0 16px; }
+
+        /* ===== Tabs ===== */
+        .el-tabs--border-card { border: none !important; box-shadow: var(--shadow) !important; border-radius: var(--radius) !important; overflow: hidden; background: var(--card-bg) !important; }
+        .el-tabs__header.is-top { background: #fff !important; border-bottom: 1px solid var(--border) !important; margin: 0 !important; }
+        .el-tabs--border-card > .el-tabs__header .el-tabs__item { border: none !important; padding: 0 24px !important; height: 46px !important; line-height: 46px !important; font-size: 13px; font-weight: 500; color: var(--text-secondary); transition: all 0.2s; }
+        .el-tabs--border-card > .el-tabs__header .el-tabs__item.is-active { color: var(--accent) !important; background: transparent !important; border-bottom: 2px solid var(--accent) !important; }
+        .el-tabs--border-card > .el-tabs__header .el-tabs__item:hover { color: var(--accent) !important; }
+        .el-tabs__content { padding: 20px !important; }
+
+        /* ===== Stat Cards ===== */
+        .stat-cards { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 16px; }
+        .stat-card {
+            border-radius: var(--radius); padding: 16px 14px; color: #fff;
+            position: relative; overflow: hidden; transition: transform 0.15s;
+        }
+        .stat-card:hover { transform: translateY(-1px); }
+        .stat-card::after {
+            content: ''; position: absolute; top: -20px; right: -20px;
+            width: 70px; height: 70px; border-radius: 50%; background: rgba(255,255,255,0.1);
+        }
+        .stat-card .value { font-size: 26px; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
+        .stat-card .label { font-size: 11px; opacity: 0.8; margin-top: 4px; }
+        .stat-c1 { background: linear-gradient(135deg, #5a67d8, #4c51bf); }
+        .stat-c2 { background: linear-gradient(135deg, #d69e2e, #b7791f); }
+        .stat-c3 { background: linear-gradient(135deg, #4299e1, #3182ce); }
+        .stat-c4 { background: linear-gradient(135deg, #48bb78, #38a169); }
+        .stat-c5 { background: linear-gradient(135deg, #ed8936, #dd6b20); }
+        .stat-c6 { background: linear-gradient(135deg, #9f7aea, #805ad5); }
+
+        /* ===== Card ===== */
+        .card {
+            background: var(--card-bg); border-radius: var(--radius);
+            padding: 16px; margin-bottom: 12px;
+            border: 1px solid var(--border);
+        }
+        .card-title {
+            font-size: 14px; font-weight: 600; color: var(--text-primary);
+            margin-bottom: 14px; padding-bottom: 10px;
+            border-bottom: 1px solid var(--border);
+            display: flex; align-items: center; justify-content: space-between;
+        }
+        .card-title::before { content: ''; width: 3px; height: 14px; background: var(--accent); border-radius: 2px; margin-right: 8px; display: inline-block; }
+
+        /* ===== Table ===== */
+        .el-table { font-size: 12px !important; }
+        .el-table th.el-table__cell { background: #f8f9fa !important; color: var(--text-primary) !important; font-weight: 600 !important; font-size: 11px !important; }
+        .el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell { background: #fafbfc !important; }
+
+        /* ===== Filter Bar ===== */
+        .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; padding: 10px 14px; background: #f8f9fa; border-radius: 6px; }
+
+        /* ===== Pagination ===== */
+        .pagination-wrap { margin-top: 12px; display: flex; justify-content: flex-end; }
+
+        /* ===== 采集管理 - 新设计 ===== */
+        .crawl-control-bar {
+            display: flex; align-items: flex-end; gap: 12px; padding: 16px;
+            background: #f8f9fa; border-radius: 8px; margin-bottom: 16px;
+        }
+        .crawl-control-bar .field { display: flex; flex-direction: column; gap: 4px; }
+        .crawl-control-bar .field-label { font-size: 11px; color: var(--text-secondary); font-weight: 500; }
+
+        .crawl-btn-start {
+            height: 32px; padding: 0 24px; border: none; border-radius: 6px;
+            background: var(--accent); color: #fff;
+            font-size: 13px; font-weight: 600; cursor: pointer;
+            transition: all 0.15s; box-shadow: 0 1px 4px rgba(90,103,216,0.25);
+        }
+        .crawl-btn-start:hover { box-shadow: 0 2px 8px rgba(90,103,216,0.35); }
+        .crawl-btn-start:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        /* 实时进度面板 */
+        .crawl-live-panel {
+            border: 1px solid #cbd5e0; border-radius: 8px;
+            background: #f7fafc;
+            padding: 16px; margin-bottom: 16px;
+        }
+        .crawl-live-header {
+            display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;
+        }
+        .crawl-live-header .task-id { font-size: 12px; color: var(--accent); font-weight: 700; }
+        .crawl-live-header .task-msg { font-size: 12px; color: var(--text-secondary); flex: 1; margin: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+        .platform-counters {
+            display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px;
+        }
+        .platform-counter {
+            background: #fff; padding: 10px; border-radius: 6px; text-align: center;
+            border: 1px solid var(--border);
+        }
+        .platform-counter .pc-val { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; margin: 4px 0; }
+        .platform-counter .pc-detail { font-size: 10px; color: var(--text-secondary); }
+        .platform-counter.pc-autohome .pc-val { color: #38a169; }
+        .platform-counter.pc-dongchedi .pc-val { color: #c05621; }
+        .platform-counter.pc-yiche .pc-val { color: #c53030; }
+
+        /* 采集历史卡片 */
+        .history-cards { display: flex; flex-direction: column; gap: 8px; }
+        .history-card {
+            border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px;
+            background: #fff; transition: border-color 0.15s;
+        }
+        .history-card:hover { border-color: var(--accent); }
+        .history-card.hc-running { border-color: var(--accent); background: var(--accent-light); }
+        .history-card.hc-error { border-color: var(--red); background: #fef2f2; }
+        .history-card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        .history-card-header .hc-id { font-weight: 700; font-size: 13px; color: var(--text-primary); }
+        .history-card-header .hc-time { font-size: 11px; color: var(--text-muted); }
+        .history-card-body { display: flex; align-items: center; gap: 16px; }
+        .history-card-body .hc-info { flex: 1; }
+        .history-card-body .hc-info .hc-msg { font-size: 12px; color: var(--text-secondary); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .hc-platforms { display: flex; gap: 12px; }
+        .hc-plat { text-align: center; min-width: 60px; }
+        .hc-plat .hc-plat-val { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+        .hc-plat .hc-plat-label { font-size: 10px; color: var(--text-muted); }
+
+        /* ===== 车系车型 ===== */
+        .spec-panel { display: flex; gap: 12px; }
+        .spec-panel .left { width: 260px; flex-shrink: 0; }
+        .spec-panel .right { flex: 1; min-width: 0; }
+        .series-item {
+            padding: 8px 10px; cursor: pointer; border-radius: 6px;
+            transition: all 0.12s; display: flex; justify-content: space-between; align-items: center;
+            border: 1px solid transparent; margin-bottom: 2px;
+        }
+        .series-item:hover { background: #f5f6fa; }
+        .series-item.active { background: var(--accent-light); border-color: rgba(67,97,238,0.25); }
+        .series-item.active .series-name { color: var(--accent); }
+        .series-name { font-weight: 500; font-size: 13px; }
+        .series-brand { font-size: 11px; color: var(--text-secondary); }
+        .platform-tags .el-tag { margin-right: 2px; }
+
+        /* ===== 定时调度 ===== */
+        .schedule-panel {
+            display: flex; align-items: center; gap: 16px; padding: 10px 16px;
+            background: linear-gradient(135deg, #ecfdf5, #f0fdf4);
+            border: 1px solid #86efac40; border-radius: 8px; margin-bottom: 12px;
+        }
+        .schedule-panel .sch-label { font-size: 13px; font-weight: 600; }
+        .schedule-panel .sch-next { font-size: 11px; color: var(--text-secondary); }
+
+        /* ===== 数据核对矩阵 ===== */
+        .matrix-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        .matrix-table th, .matrix-table td {
+            padding: 8px 10px; text-align: center;
+            border: 1px solid var(--border);
+        }
+        .matrix-table th {
+            background: #f8f9fa; font-weight: 600; color: var(--text-primary);
+            position: sticky; top: 0; z-index: 1;
+        }
+        .matrix-table th.th-autohome { background: #f0fff4; color: #276749; }
+        .matrix-table th.th-dongchedi { background: #fffff0; color: #7b341e; }
+        .matrix-table th.th-yiche { background: #fff5f5; color: #9b2c2c; }
+        .matrix-table td.td-series {
+            text-align: left; font-weight: 600; background: #f8f9fa;
+            position: sticky; left: 0; z-index: 1;
+        }
+        .matrix-table td.td-series .brand-tag {
+            font-size: 10px; font-weight: 500; padding: 1px 5px; border-radius: 3px;
+            margin-left: 4px;
+        }
+        .matrix-table td.td-series .brand-own { background: #dbeafe; color: #1e40af; }
+        .matrix-table td.td-series .brand-comp { background: #fef3c7; color: #92400e; }
+        .matrix-cell {
+            cursor: pointer; transition: background 0.12s; border-radius: 4px; padding: 4px;
+        }
+        .matrix-cell:hover { background: rgba(67,97,238,0.06); }
+        .matrix-cell .mc-price { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+        .matrix-cell .mc-count { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
+        .matrix-cell.mc-autohome .mc-price { color: #2f855a; }
+        .matrix-cell.mc-dongchedi .mc-price { color: #9c4221; }
+        .matrix-cell.mc-yiche .mc-price { color: #c53030; }
+        .matrix-cell.mc-empty { color: var(--text-muted); }
+        .matrix-cell.mc-empty .mc-price { font-size: 13px; font-weight: 400; color: #d1d5db; }
+
+        /* 矩阵总计行 */
+        .matrix-table tr.matrix-total td { background: #f1f5f9; font-weight: 700; border-top: 2px solid #cbd5e1; }
+
+        /* 核对子标签 */
+        .verify-sub-tabs { display: flex; gap: 0; margin-bottom: 16px; border-bottom: 2px solid var(--border); }
+        .verify-sub-tab {
+            padding: 8px 20px; cursor: pointer; font-size: 13px; font-weight: 500;
+            color: var(--text-secondary); border-bottom: 2px solid transparent;
+            margin-bottom: -2px; transition: all 0.15s;
+        }
+        .verify-sub-tab:hover { color: var(--accent); }
+        .verify-sub-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+        /* ===== 风险 ===== */
+        .risk-cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 16px; }
+        .risk-card {
+            padding: 12px; border-radius: 6px; border: 1px solid var(--border);
+            transition: all 0.15s; cursor: pointer;
+        }
+        .risk-card:hover { box-shadow: var(--shadow-hover); transform: translateY(-1px); }
+        .risk-card.risk-high { border-color: var(--red); background: #fef2f2; }
+        .risk-card.risk-medium { border-color: var(--orange); background: #fffbeb; }
+        .risk-card.risk-low { border-color: var(--green); background: #ecfdf5; }
+        .risk-card .risk-icon { font-size: 20px; margin-bottom: 4px; }
+        .risk-card .risk-title { font-size: 12px; font-weight: 600; }
+        .risk-card .risk-count { font-size: 18px; font-weight: 800; margin: 2px 0; }
+        .risk-card.risk-high .risk-count { color: var(--red); }
+        .risk-card.risk-medium .risk-count { color: var(--orange); }
+        .risk-card.risk-low .risk-count { color: var(--green); }
+        .risk-card .risk-desc { font-size: 10px; color: var(--text-secondary); }
+
+        /* ===== Sync stat cards ===== */
+        .sync-stat-card {
+            background: var(--accent-light); border-radius: 6px; padding: 8px 14px;
+            border: 1px solid rgba(90,103,216,0.15);
+        }
+        .sync-stat-label { font-size: 11px; color: var(--text-secondary); margin-bottom: 2px; }
+        .sync-stat-val { font-size: 15px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+
+        /* ===== Empty ===== */
+        .empty-state { text-align: center; color: var(--text-muted); padding: 48px 20px; font-size: 13px; }
+
+        /* ===== Responsive ===== */
+        @media (max-width: 1200px) {
+            .stat-cards { grid-template-columns: repeat(3, 1fr); }
+            .risk-cards { grid-template-columns: repeat(3, 1fr); }
+        }
+
+        /* ===== Progress Bar ===== */
+        .progress-phase-bar {
+            display: flex; gap: 8px; margin-bottom: 8px; align-items: center;
+        }
+        .progress-phase-bar .phase-label {
+            font-size: 11px; font-weight: 600; min-width: 50px; color: var(--text-primary);
+        }
+        .progress-phase-bar .bar-wrap {
+            flex: 1; background: #e5e7eb; border-radius: 10px; height: 18px; overflow: hidden;
+        }
+        .progress-phase-bar .bar-fill {
+            height: 100%; border-radius: 10px; transition: width 0.5s ease;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 10px; color: #fff; font-weight: 600; min-width: 20px;
+        }
+        .bar-specs { background: linear-gradient(90deg, #667eea, #5a67d8); }
+        .bar-dealers { background: linear-gradient(90deg, #63b3ed, #4299e1); }
+        .bar-prices { background: linear-gradient(90deg, #68d391, #48bb78); }
+        .bar-match { background: linear-gradient(90deg, #f6ad55, #ed8936); }
+
+        /* ===== Drill dialog ===== */
+        .drill-header-stats { display: flex; gap: 16px; margin-bottom: 12px; }
+        .drill-stat { text-align: center; padding: 8px 16px; background: #f8f9fa; border-radius: 6px; }
+        .drill-stat .ds-val { font-size: 18px; font-weight: 700; color: var(--accent); }
+        .drill-stat .ds-label { font-size: 10px; color: var(--text-secondary); }
+
+        /* ===== Task Detail Dialog ===== */
+        .task-detail-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+        .task-detail-item { background: #f8f9fa; border-radius: 6px; padding: 10px 12px; }
+        .task-detail-item .td-label { font-size: 11px; color: var(--text-secondary); margin-bottom: 2px; }
+        .task-detail-item .td-val { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+        /* 数据管道 */
+        .pipeline { margin-bottom: 16px; }
+        .pipeline-stage { background: #f8f9fa; border-radius: 8px; padding: 14px 16px; margin-bottom: 2px; }
+        .pipeline-stage-header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+        .pipeline-stage-num { width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; }
+        .pipeline-stage-title { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+        .pipeline-arrow { text-align: center; color: var(--text-muted); font-size: 14px; line-height: 20px; }
+        .pipeline-metrics { display: flex; gap: 10px; flex-wrap: wrap; }
+        .pipeline-metric { flex: 1; min-width: 100px; text-align: center; background: #fff; border-radius: 6px; padding: 8px 6px; border: 1px solid #e8e8e8; }
+        .pm-val { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+        .pm-label { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
+        .pm-sub { font-size: 10px; color: var(--text-secondary); }
+        .pipeline-metric.pm-highlight { border-color: var(--accent); background: var(--accent-light); }
+        .pipeline-metric.pm-warn { border-color: #f59e0b; background: #fffbeb; }
+        .pipeline-metric.pm-error { border-color: var(--red); background: #fef2f2; }
+        /* API汇总 */
+        .api-summary-cards { display: flex; gap: 10px; margin-bottom: 16px; }
+        .api-summary-card { flex: 1; padding: 10px; border-radius: 6px; border: 1px solid var(--border); text-align: center; }
+        .api-summary-card .asc-row { display: flex; justify-content: center; gap: 10px; margin-top: 6px; }
+        .api-summary-card .asc-num { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+        .api-summary-card .asc-lbl { font-size: 10px; color: var(--text-muted); }
+        .error-type-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+
+        /* ===== Origin Detail Dialog ===== */
+        .origin-platform-tabs { display: flex; gap: 0; margin-bottom: 12px; border-bottom: 2px solid var(--border); }
+        .origin-platform-tab {
+            padding: 8px 20px; cursor: pointer; font-size: 13px; font-weight: 500;
+            color: var(--text-secondary); border-bottom: 2px solid transparent;
+            margin-bottom: -2px; transition: all 0.15s;
+        }
+        .origin-platform-tab:hover { color: var(--accent); }
+        .origin-platform-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+        /* ===== Skeleton Loading ===== */
+        .skeleton-cards { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 16px; }
+        .skeleton-card { height: 70px; border-radius: var(--radius); background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%); background-size: 200% 100%; animation: shimmer 1.5s infinite; }
+        @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+        .skeleton-block { height: 200px; border-radius: var(--radius); background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%); background-size: 200% 100%; animation: shimmer 1.5s infinite; margin-bottom: 12px; }
+
+        /* ===== History card clickable ===== */
+        .history-card { cursor: pointer; }
+    </style>
 </head>
 <body>
 <div id="app">
-  <div class="header">
-    <div>
-      <h1>汽车报价监测系统</h1>
-      <div class="sub">多平台经销商报价数据采集与分析</div>
-    </div>
-    <div style="font-size:13px;color:rgba(255,255,255,0.5)">数据来源: 汽车之家 | 懂车帝 | 易车网</div>
-  </div>
-
-  <div class="main">
-    <div class="tabs">
-      <div class="tab" :class="{active: activeTab==='dashboard'}" @click="activeTab='dashboard'">数据概览</div>
-      <div class="tab" :class="{active: activeTab==='crawl'}" @click="activeTab='crawl'">数据采集</div>
-      <div class="tab" :class="{active: activeTab==='data'}" @click="activeTab='data'">报价明细</div>
-      <div class="tab" :class="{active: activeTab==='series'}" @click="activeTab='series'">车系管理</div>
+    <div class="app-header">
+        <div>
+            <h1>汽车报价监测系统</h1>
+            <div class="subtitle">东风日产 · 三平台经销商报价采集</div>
+        </div>
+        <div class="header-right">
+            <div>最新数据</div>
+            <div class="date-val">{{ overview.latest_date || '暂无' }}</div>
+        </div>
     </div>
 
-    <!-- 数据概览 -->
-    <div v-show="activeTab==='dashboard'">
-      <div class="stats-row">
-        <div class="stat-card">
-          <div class="label">总记录数</div>
-          <div class="value blue">{{ overview.total_records?.toLocaleString() || 0 }}</div>
-          <div class="source-tags">
-            <span class="source-tag" v-for="(v,k) in overview.source_stats" :key="k">{{k}}: {{v}}</span>
-          </div>
-        </div>
-        <div class="stat-card"><div class="label">车系数量</div><div class="value green">{{ overview.total_series || 0 }}</div></div>
-        <div class="stat-card"><div class="label">经销商数量</div><div class="value orange">{{ overview.total_dealers?.toLocaleString() || 0 }}</div></div>
-        <div class="stat-card"><div class="label">覆盖城市</div><div class="value red">{{ overview.total_cities || 0 }}</div></div>
-        <div class="stat-card"><div class="label">最新数据日期</div><div class="value" style="font-size:20px">{{ overview.latest_date || '-' }}</div></div>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:20px">
-        <div class="card">
-          <div class="card-title">省份分布 (Top 15)</div>
-          <div v-if="provinceStats.length===0" style="color:#c0c4cc;text-align:center;padding:40px 0">暂无数据</div>
-          <div v-for="p in provinceStats.slice(0,15)" :key="p.province" class="province-bar">
-            <span class="name">{{ p.province }}</span>
-            <div class="bar" :style="{width: (p.count / maxProvinceCount * 200) + 'px'}"></div>
-            <span class="info">{{ p.count }}家 | 均价{{ p.avg_min_price }}万 | 降{{ p.avg_discount }}万</span>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-title">采集历史</div>
-          <div v-if="taskHistory.length===0" style="color:#c0c4cc;text-align:center;padding:40px 0">暂无记录</div>
-          <div v-for="t in taskHistory" :key="t.id" class="history-item">
-            <div>
-              <el-tag :type="statusType(t.status)" size="small" style="margin-right:8px">{{ statusText(t.status) }}</el-tag>
-              <span style="font-size:14px">{{ t.series_name }}</span>
-              <span style="font-size:11px;color:#909399;margin-left:6px">[{{ t.source }}]</span>
-              <span style="font-size:12px;color:#909399;margin-left:8px">{{ t.total }}条</span>
-            </div>
-            <span style="font-size:12px;color:#c0c4cc">{{ t.created_at?.substring(5,16) }}</span>
-          </div>
-        </div>
-      </div>
-    </div>
+    <div class="main-container">
+        <el-tabs v-model="activeTab" type="border-card" @tab-click="onTabChange">
+            <!-- ==================== Tab1: 数据概览 ==================== -->
+            <el-tab-pane label="数据概览" name="overview">
+                <!-- 骨架屏 -->
+                <template v-if="overviewLoading">
+                    <div class="skeleton-cards"><div v-for="i in 6" :key="i" class="skeleton-card"></div></div>
+                    <div class="skeleton-block"></div>
+                    <div class="skeleton-block" style="height:120px"></div>
+                </template>
+                <template v-else>
+                <!-- 数据量异常告警 -->
+                <div v-if="anomaly.has_anomaly" style="margin-bottom:12px;background:#fff2f0;border:1px solid #ffccc7;border-radius:8px;padding:12px 16px">
+                    <div style="font-weight:600;color:#cf1322;margin-bottom:8px">⚠️ 数据量异常（与上次采集相比）</div>
+                    <div style="display:flex;gap:20px;flex-wrap:wrap">
+                        <div v-for="d in anomaly.details" :key="d.source" v-if="d.is_anomaly" style="display:flex;align-items:center;gap:6px">
+                            <el-tag :type="d.source==='autohome'?'success':d.source==='dongchedi'?'warning':'danger'" size="small" effect="dark">
+                                {{ {autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'}[d.source] }}
+                            </el-tag>
+                            <span style="font-size:13px">今日 <b>{{ d.today }}</b> 条，昨日 {{ d.yesterday }} 条</span>
+                            <span style="color:#cf1322;font-weight:600;font-size:13px">↓{{ d.drop_pct }}%</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="stat-cards">
+                    <div v-for="(item, i) in overviewCards" :key="item.label" class="stat-card" :class="'stat-c' + (i+1)">
+                        <div class="value">{{ item.value }}</div>
+                        <div class="label">{{ item.label }}</div>
+                    </div>
+                </div>
 
-    <!-- 数据采集 -->
-    <div v-show="activeTab==='crawl'">
-      <div class="card">
-        <div class="card-title">采集控制</div>
-        <div style="display:flex;flex-direction:column;gap:12px">
-          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-            <el-autocomplete v-model="crawlInput" :fetch-suggestions="querySeries" placeholder="输入车系名称，如：轩逸、天籁、卡罗拉" @select="handleSelect" size="large" clearable style="width:280px"/>
-            <el-select v-model="crawlScope" size="large" style="width:120px">
-              <el-option label="单车系" value="single"/><el-option label="整品牌" value="brand"/><el-option label="全部" value="all"/>
-            </el-select>
-            <el-button type="primary" size="large" @click="startCrawl" :loading="crawling" :disabled="!crawlInput && crawlScope==='single'">开始采集</el-button>
-          </div>
-          <div class="source-check">
-            <span style="font-size:13px;color:#909399">数据源：</span>
-            <label><input type="checkbox" v-model="crawlSources" value="autohome"> 汽车之家</label>
-            <label><input type="checkbox" v-model="crawlSources" value="dongchedi"> 懂车帝</label>
-            <label style="opacity:0.5;cursor:not-allowed"><input type="checkbox" v-model="crawlSources" value="yiche" disabled> 易车网(维护中)</label>
-          </div>
-        </div>
-        <div class="task-progress" v-if="currentTask">
-          <div class="status">
-            <el-tag :type="statusType(currentTask.status)" size="small">{{ statusText(currentTask.status) }}</el-tag>
-            <span style="font-size:14px;color:#606266">{{ currentTask.series_name }}</span>
-            <span style="font-size:11px;color:#909399">[{{ currentTask.source }}]</span>
-            <span v-if="currentTask.total" style="font-size:13px;color:#909399">已采集 {{ currentTask.total }} 条</span>
-          </div>
-          <div style="font-size:13px;color:#909399">{{ currentTask.message }}</div>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-title">快捷采集 - 已配置车系</div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px">
-          <el-button v-for="s in seriesList" :key="s.id" size="small" :type="s.brand_type==='own'?'success':'danger'" plain @click="quickCrawl(s.name)">{{ s.name }}</el-button>
-        </div>
-        <div style="margin-top:12px">
-          <el-button type="warning" @click="crawlAll" :loading="crawling">一键采集全部</el-button>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-title">采集历史</div>
-        <div v-if="taskHistory.length===0" style="color:#c0c4cc;text-align:center;padding:40px 0">暂无记录</div>
-        <div v-for="t in taskHistory" :key="t.id" class="history-item">
-          <div>
-            <el-tag :type="statusType(t.status)" size="small" style="margin-right:8px">{{ statusText(t.status) }}</el-tag>
-            <span style="font-size:14px">{{ t.series_name }}</span>
-            <span style="font-size:11px;color:#909399;margin-left:6px">[{{ t.source }}] {{ t.scope }}</span>
-            <span style="font-size:12px;color:#909399;margin-left:8px">{{ t.total }}条</span>
-          </div>
-          <div style="text-align:right">
-            <div style="font-size:12px;color:#c0c4cc">{{ t.created_at?.substring(5,16) }}</div>
-            <div v-if="t.message" style="font-size:11px;color:#909399;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ t.message }}</div>
-          </div>
-        </div>
-      </div>
-    </div>
+                <!-- 原始数据层统计 -->
+                <div class="card" style="margin-bottom:12px">
+                    <div class="card-title"><span>原始数据层 (origin_*)</span><el-tag v-if="originStats.task_id" size="small" effect="plain" style="margin-left:8px">任务#{{ originStats.task_id }}</el-tag><el-tag size="small" effect="plain" style="cursor:pointer;margin-left:4px" @click="openOriginDetail('autohome')">点击查看详情</el-tag></div>
+                    <el-row :gutter="0">
+                        <el-col :span="8" v-for="(pdata, pname) in originStats.platforms" :key="pname">
+                            <div style="padding:10px 16px;border-right:1px solid var(--border);cursor:pointer;transition:background 0.15s" @click="openOriginDetail(pname)" @mouseenter="$event.currentTarget.style.background='#f8f9fa'" @mouseleave="$event.currentTarget.style.background=''">
+                                <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px">
+                                    <el-tag :type="{autohome:'success',dongchedi:'warning',yiche:'danger'}[pname]" size="small" effect="dark">
+                                        {{ {autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'}[pname] }}
+                                    </el-tag>
+                                </div>
+                                <div style="display:flex;gap:16px">
+                                    <div><span style="font-size:18px;font-weight:700;font-variant-numeric:tabular-nums">{{ pdata.spec }}</span><span style="font-size:11px;color:var(--text-muted);margin-left:3px">车型</span></div>
+                                    <div><span style="font-size:18px;font-weight:700;font-variant-numeric:tabular-nums">{{ pdata.dealer }}</span><span style="font-size:11px;color:var(--text-muted);margin-left:3px">经销商</span></div>
+                                    <div><span style="font-size:18px;font-weight:700;font-variant-numeric:tabular-nums">{{ pdata.price }}</span><span style="font-size:11px;color:var(--text-muted);margin-left:3px">报价</span></div>
+                                </div>
+                            </div>
+                        </el-col>
+                    </el-row>
+                    <div style="padding:6px 16px;background:var(--bg);border-top:1px solid var(--border);font-size:11px;color:var(--text-secondary);display:flex;gap:16px">
+                        <span>API调用: {{ originStats.api_calls.total }} 次</span>
+                        <span v-if="originStats.api_calls.failed" style="color:var(--red)">失败: {{ originStats.api_calls.failed }} 次</span>
+                    </div>
+                </div>
 
-    <!-- 报价明细 -->
-    <div v-show="activeTab==='data'">
-      <div class="card">
-        <div class="card-title">报价数据明细</div>
-        <div class="filter-row">
-          <el-select v-model="filter.series_name" placeholder="车系" clearable @change="loadPrices" style="width:150px">
-            <el-option v-for="s in filters.series" :key="s" :label="s" :value="s"/>
-          </el-select>
-          <el-select v-model="filter.province" placeholder="省份" clearable @change="loadPrices" style="width:120px">
-            <el-option v-for="p in filters.provinces" :key="p" :label="p" :value="p"/>
-          </el-select>
-          <el-select v-model="filter.source" placeholder="数据来源" clearable @change="loadPrices" style="width:120px">
-            <el-option v-for="s in filters.sources" :key="s" :label="sourceLabel(s)" :value="s"/>
-          </el-select>
-          <el-select v-model="filter.crawl_date" placeholder="日期" clearable @change="loadPrices" style="width:150px">
-            <el-option v-for="d in filters.dates" :key="d" :label="d" :value="d"/>
-          </el-select>
-          <el-select v-model="filter.brand_type" placeholder="本品/竞品" clearable @change="loadPrices" style="width:120px">
-            <el-option label="本品" value="own"/><el-option label="竞品" value="competitor"/>
-          </el-select>
-          <el-button @click="loadPrices">查询</el-button>
-        </div>
-        <div style="overflow-x:auto">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th style="width:100px">日期</th>
-                <th style="width:60px">来源</th>
-                <th style="width:60px">省份</th>
-                <th style="width:70px">城市</th>
-                <th style="min-width:150px">经销商</th>
-                <th style="width:50px">类型</th>
-                <th style="width:60px">车系</th>
-                <th style="min-width:160px">车型</th>
-                <th style="width:120px">经销商报价</th>
-                <th style="width:120px">指导价</th>
-                <th style="width:70px">最大优惠</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in prices.data" :key="row.id">
-                <td>{{ row.crawl_date }}</td>
-                <td><span class="badge" :class="row.source">{{ sourceLabel(row.source) }}</span></td>
-                <td>{{ row.province }}</td>
-                <td>{{ row.city }}</td>
-                <td :title="row.dealer_name" style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ row.dealer_name }}</td>
-                <td>{{ row.dealer_type }}</td>
-                <td>{{ row.series_name }}</td>
-                <td style="font-size:12px;color:#606266" :title="row.spec_name">{{ row.spec_name || '-' }}</td>
-                <td class="price-cell">
-                  <template v-if="row.min_price">{{ row.min_price }}<template v-if="row.max_price"> - {{ row.max_price }}</template>万</template>
-                  <template v-else>-</template>
-                </td>
-                <td>
-                  <template v-if="row.guide_price">{{ row.guide_price }}万</template>
-                  <template v-else-if="row.guide_min_price">{{ row.guide_min_price }} - {{ row.guide_max_price }}万</template>
-                  <template v-else>-</template>
-                </td>
-                <td class="discount-tag">{{ row.max_discount ? row.max_discount + '万' : '-' }}</td>
-              </tr>
-              <tr v-if="prices.data.length===0">
-                <td colspan="11" style="text-align:center;color:#c0c4cc;padding:40px 0">暂无数据，请先采集</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div style="margin-top:16px;display:flex;justify-content:flex-end">
-          <el-pagination v-model:current-page="filter.page" :page-size="filter.size" :total="prices.total" layout="total, prev, pager, next" @current-change="loadPrices"/>
-        </div>
-      </div>
-    </div>
+                <el-row :gutter="12">
+                    <el-col :span="8">
+                        <div class="card">
+                            <div class="card-title"><span>统一报价分布</span></div>
+                            <el-table :data="sourceTableData" size="small" :show-header="false" style="width:100%">
+                                <el-table-column prop="source" width="100">
+                                    <template #default="{row}">
+                                        <el-tag :type="row.tagType" size="small" effect="dark" style="min-width:52px;text-align:center">{{ row.source }}</el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="count">
+                                    <template #default="{row}">
+                                        <span style="font-weight:700;font-size:14px;font-variant-numeric:tabular-nums">{{ row.count }}</span>
+                                        <span style="font-size:10px;color:#909399;margin-left:3px">条</span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column width="110">
+                                    <template #default="{row}">
+                                        <div style="background:#f0f2f5;border-radius:10px;height:7px;overflow:hidden">
+                                            <div :style="{width: (row.count / sourceMaxCount * 100) + '%', height:'100%', background: row.barColor, borderRadius:'10px', transition:'width 0.5s'}"></div>
+                                        </div>
+                                    </template>
+                                </el-table-column>
+                            </el-table>
+                        </div>
+                    </el-col>
+                    <el-col :span="16">
+                        <div class="card">
+                            <div class="card-title"><span>省份分布 TOP10</span></div>
+                            <el-table :data="provinceStats.slice(0,10)" stripe size="small">
+                                <el-table-column type="index" label="#" width="36"></el-table-column>
+                                <el-table-column prop="province" label="省份" width="70"></el-table-column>
+                                <el-table-column prop="count" label="报价数" width="70">
+                                    <template #default="{row}"><span style="font-weight:600">{{ row.count }}</span></template>
+                                </el-table-column>
+                                <el-table-column prop="avg_price" label="均价(万)" width="85">
+                                    <template #default="{row}"><span style="color:var(--accent);font-weight:500">{{ row.avg_price }}</span></template>
+                                </el-table-column>
+                                <el-table-column prop="avg_discount" label="均优惠(万)" width="85">
+                                    <template #default="{row}"><span style="color:var(--green);font-weight:500">{{ row.avg_discount }}</span></template>
+                                </el-table-column>
+                                <el-table-column label="分布" min-width="140">
+                                    <template #default="{row}">
+                                        <div style="display:flex;align-items:center;gap:6px">
+                                            <div style="flex:1;background:#f0f2f5;border-radius:10px;height:7px;overflow:hidden">
+                                                <div :style="{width: (row.count / (provinceStats[0]?.count||1) * 100) + '%', height:'100%', background:'linear-gradient(90deg,#667eea,#5a67d8)', borderRadius:'10px', transition:'width 0.5s'}"></div>
+                                            </div>
+                                            <span style="font-size:10px;color:#909399;min-width:30px;text-align:right">{{ (row.count / overview.total_records * 100).toFixed(0) }}%</span>
+                                        </div>
+                                    </template>
+                                </el-table-column>
+                            </el-table>
+                        </div>
+                    </el-col>
+                </el-row>
 
-    <!-- 车系管理 -->
-    <div v-show="activeTab==='series'">
-      <div class="card">
-        <div class="card-title">
-          车系管理
-          <el-button type="primary" size="small" style="margin-left:auto" @click="showAddSeries=true">添加车系</el-button>
-        </div>
-        <div v-if="showAddSeries" style="background:#f5f7fa;padding:16px;border-radius:8px;margin-bottom:16px">
-          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
-            <div>
-              <div style="font-size:12px;color:#909399;margin-bottom:4px">车系名称*</div>
-              <el-input v-model="newSeries.name" placeholder="如：轩逸" size="small" style="width:120px"/>
+                <!-- 风险分析 -->
+                <div class="card">
+                    <div class="card-title">
+                        <span>风险分析</span>
+                        <el-tag v-if="riskAnalysis.summary" :type="riskAnalysis.summary.overall_level === 'high' ? 'danger' : (riskAnalysis.summary.overall_level === 'medium' ? 'warning' : 'success')" size="small" effect="dark">
+                            {{ {high:'高风险', medium:'中风险', low:'低风险'}[riskAnalysis.summary.overall_level] || '评估中' }}
+                        </el-tag>
+                    </div>
+                    <div class="risk-cards">
+                        <div v-for="risk in riskAnalysis.risks" :key="risk.type"
+                             class="risk-card" :class="'risk-' + risk.level"
+                             @click="showRiskDetail(risk)">
+                            <div class="risk-icon">{{ riskIcons[risk.type] || '&#9888;' }}</div>
+                            <div class="risk-title">{{ risk.title }}</div>
+                            <div class="risk-count">{{ risk.count }}</div>
+                            <div class="risk-desc">{{ risk.desc }}</div>
+                        </div>
+                    </div>
+                    <el-dialog v-model="riskDetailVisible" :title="riskDetailData.title" width="700px">
+                        <el-alert v-if="riskDetailData.level === 'high'" type="error" :closable="false" show-icon style="margin-bottom:12px">
+                            <template #title>高风险：{{ riskDetailData.desc }}</template>
+                        </el-alert>
+                        <el-alert v-else-if="riskDetailData.level === 'medium'" type="warning" :closable="false" show-icon style="margin-bottom:12px">
+                            <template #title>中风险：{{ riskDetailData.desc }}</template>
+                        </el-alert>
+                        <el-table :data="riskDetailData.items || []" size="small" stripe max-height="400">
+                            <el-table-column v-for="col in riskDetailCols" :key="col.prop" :prop="col.prop" :label="col.label" :width="col.width" show-overflow-tooltip></el-table-column>
+                        </el-table>
+                    </el-dialog>
+                </div>
+                </template>
+            </el-tab-pane>
+
+            <!-- ==================== Tab2: 采集管理 (重新设计) ==================== -->
+            <el-tab-pane label="采集管理" name="crawl">
+                <!-- 定时任务 -->
+                <div class="schedule-panel">
+                    <div style="flex:1">
+                        <div class="sch-label">
+                            定时采集
+                            <el-tag :type="schedule.enabled ? 'success' : 'info'" size="small" effect="dark" style="margin-left:6px">
+                                {{ schedule.enabled ? '已开启' : '已关闭' }}
+                            </el-tag>
+                        </div>
+                        <div class="sch-next">
+                            每天 {{ String(schedule.cron_hour).padStart(2,'0') }}:{{ String(schedule.cron_minute).padStart(2,'0') }} 全量采集
+                            <span v-if="schedule.next_run"> · 下次: {{ schedule.next_run }}</span>
+                        </div>
+                    </div>
+                    <el-time-select v-model="scheduleTimeStr" :start="'05:00'" :end="'23:00'" :step="'00:30'" size="small" style="width:100px" @change="updateScheduleTime"></el-time-select>
+                    <el-switch v-model="schedule.enabled" @change="toggleSchedule" active-text="开" inactive-text="关"></el-switch>
+                </div>
+
+                <!-- 采集控制栏 -->
+                <div class="crawl-control-bar">
+                    <div class="field">
+                        <span class="field-label">采集范围</span>
+                        <el-select v-model="crawl.scope" size="default" style="width:100px" @change="onScopeChange">
+                            <el-option label="全量采集" value="all"></el-option>
+                            <el-option label="单车系" value="single"></el-option>
+                        </el-select>
+                    </div>
+                    <div class="field" v-if="crawl.scope !== 'all'">
+                        <span class="field-label">车系</span>
+                        <el-select v-model="crawl.seriesName" placeholder="选择车系" filterable size="default" style="width:180px">
+                            <el-option v-for="s in seriesList" :key="s.name" :label="s.name + ' (' + s.brand + ')'" :value="s.name"></el-option>
+                        </el-select>
+                    </div>
+                    <div class="field">
+                        <span class="field-label">数据源</span>
+                        <el-checkbox-group v-model="crawl.sources" style="line-height:32px">
+                            <el-checkbox label="autohome"><el-tag type="success" size="small" effect="plain">汽车之家</el-tag></el-checkbox>
+                            <el-checkbox label="dongchedi"><el-tag type="warning" size="small" effect="plain">懂车帝</el-tag></el-checkbox>
+                            <el-checkbox label="yiche"><el-tag type="danger" size="small" effect="plain">易车网</el-tag></el-checkbox>
+                        </el-checkbox-group>
+                    </div>
+                    <div style="margin-left:auto">
+                        <button class="crawl-btn-start" @click="startCrawl" :disabled="crawl.loading || (crawl.scope !== 'all' && !crawl.seriesName)">
+                            {{ crawl.loading ? '采集中...' : '开始采集' }}
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 实时进度 -->
+                <div v-if="crawl.currentTask" class="crawl-live-panel">
+                    <div class="crawl-live-header">
+                        <span class="task-id">#{{ crawl.currentTask.id }}</span>
+                        <el-tag :type="statusTagType(crawl.currentTask.status)" size="small" effect="dark">
+                            {{ {pending:'等待中',running:'采集中',done:'已完成',error:'出错'}[crawl.currentTask.status] || crawl.currentTask.status }}
+                        </el-tag>
+                        <span class="task-msg">{{ crawl.currentTask.message }}</span>
+                    </div>
+
+                    <!-- 采集阶段：平台原始数据计数 -->
+                    <div class="platform-counters" v-if="crawl.currentTask.progress && crawl.currentTask.progress.crawl">
+                        <div v-for="(count, scraper) in crawl.currentTask.progress.crawl" :key="scraper"
+                             class="platform-counter" :class="'pc-' + scraperKey(scraper)">
+                            <el-tag :type="scraperTagType(scraper)" size="small" effect="plain">{{ scraperLabel(scraper) }}</el-tag>
+                            <div class="pc-val">{{ count }}</div>
+                            <div class="pc-detail">原始数据</div>
+                        </div>
+                    </div>
+
+                    <!-- Sync 聚合阶段 -->
+                    <div v-if="crawl.currentTask.progress && crawl.currentTask.progress.sync && !crawl.currentTask.progress.sync.error" style="margin-top:8px;display:flex;gap:12px;flex-wrap:wrap">
+                        <div v-if="crawl.currentTask.progress.sync.spec" class="sync-stat-card">
+                            <div class="sync-stat-label">车型匹配</div>
+                            <div class="sync-stat-val">{{ crawl.currentTask.progress.sync.spec.matched || 0 }} / {{ crawl.currentTask.progress.sync.spec.total || 0 }}</div>
+                        </div>
+                        <div v-if="crawl.currentTask.progress.sync.dealer" class="sync-stat-card">
+                            <div class="sync-stat-label">经销商</div>
+                            <div class="sync-stat-val">{{ crawl.currentTask.progress.sync.dealer.matched || 0 }} <span style="font-size:11px;color:var(--text-muted)">匹配</span> + {{ crawl.currentTask.progress.sync.dealer.created || 0 }} <span style="font-size:11px;color:var(--text-muted)">新建</span></div>
+                        </div>
+                        <div v-if="crawl.currentTask.progress.sync.price" class="sync-stat-card">
+                            <div class="sync-stat-label">报价同步</div>
+                            <div class="sync-stat-val">{{ crawl.currentTask.progress.sync.price.synced || 0 }}</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 采集历史 -->
+                <div class="card">
+                    <div class="card-title"><span>采集历史</span></div>
+                    <div v-if="crawlHistory.length" class="history-cards">
+                        <div v-for="task in crawlHistory" :key="task.id"
+                             class="history-card" :class="{'hc-running': task.status === 'running', 'hc-error': task.status === 'error'}"
+                             @click="openTaskDetail(task.id)">
+                            <div class="history-card-header">
+                                <div>
+                                    <span class="hc-id">#{{ task.id }}</span>
+                                    <el-tag :type="statusTagType(task.status)" size="small" effect="dark" style="margin-left:6px">
+                                        {{ {pending:'等待',running:'采集中',done:'完成',error:'出错'}[task.status] || task.status }}
+                                    </el-tag>
+                                    <el-tag size="small" effect="plain" style="margin-left:4px">{{ task.scope === 'all' ? '全量' : task.series_name }}</el-tag>
+                                </div>
+                                <div>
+                                    <span class="hc-time">{{ task.created_at }}</span>
+                                </div>
+                            </div>
+                            <div class="history-card-body">
+                                <div class="hc-info">
+                                    <div>
+                                        <span style="font-size:11px;color:var(--text-muted)">{{ task.source }}</span>
+                                    </div>
+                                    <div class="hc-msg">{{ task.message }}</div>
+                                </div>
+                                <!-- 用origin实际入库数 -->
+                                <div class="hc-platforms" v-if="task.progress && task.progress.origin">
+                                    <template v-for="(cfg, key) in {ah: {label:'汽车之家', color:'var(--green)'}, dcd: {label:'懂车帝', color:'var(--orange)'}, yc: {label:'易车网', color:'var(--red)'}}" :key="key">
+                                        <div class="hc-plat" v-if="(task.progress.origin[key+'_prices']||0) > 0">
+                                            <div class="hc-plat-val" :style="{color: cfg.color}">{{ task.progress.origin[key+'_prices'] }}</div>
+                                            <div class="hc-plat-label">{{ cfg.label }}</div>
+                                        </div>
+                                    </template>
+                                    <div v-if="task.progress.sync && task.progress.sync.price" class="hc-plat" style="border-left:1px solid var(--border);padding-left:8px">
+                                        <div class="hc-plat-val" style="color:var(--accent)">{{ task.progress.sync.price.synced || 0 }}</div>
+                                        <div class="hc-plat-label">已同步</div>
+                                    </div>
+                                </div>
+                                <!-- 兼容旧数据：用crawl字段 -->
+                                <div class="hc-platforms" v-else-if="task.progress && task.progress.crawl">
+                                    <div v-for="(count, scraper) in task.progress.crawl" :key="scraper" class="hc-plat">
+                                        <div class="hc-plat-val" :style="{color: scraperColor(scraper)}">{{ count }}</div>
+                                        <div class="hc-plat-label">{{ scraperLabel(scraper) }}</div>
+                                    </div>
+                                </div>
+                                <div class="hc-platforms" v-else>
+                                    <div class="hc-plat">
+                                        <div class="hc-plat-val" style="color:var(--text-muted)">{{ task.total || 0 }}</div>
+                                        <div class="hc-plat-label">总数</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div v-else class="empty-state">暂无采集记录</div>
+                </div>
+            </el-tab-pane>
+
+            <!-- ==================== Tab3: 车系车型 ==================== -->
+            <el-tab-pane label="车系车型" name="specs">
+                <div class="spec-panel">
+                    <div class="left card">
+                        <div class="card-title">
+                            <span>车系列表 ({{ seriesList.length }})</span>
+                            <el-button type="primary" size="small" @click="showAddSeries = true">+ 添加</el-button>
+                        </div>
+                        <div style="margin-bottom:8px;display:flex;gap:6px;align-items:center">
+                            <el-radio-group v-model="specTab.brandFilter" size="small" @change="loadSeries">
+                                <el-radio-button label="">全部</el-radio-button>
+                                <el-radio-button label="own">本品</el-radio-button>
+                                <el-radio-button label="competitor">竞品</el-radio-button>
+                            </el-radio-group>
+                        </div>
+                        <div style="max-height:500px;overflow-y:auto">
+                            <div v-for="s in seriesList" :key="s.id"
+                                 class="series-item" :class="{active: specTab.selectedId === s.id}"
+                                 @click="selectSeries(s)">
+                                <div style="flex:1;min-width:0">
+                                    <div style="display:flex;align-items:center;gap:6px">
+                                        <span class="series-name">{{ s.name }}</span>
+                                        <el-tag v-if="!s.is_active" size="small" type="info" effect="plain">停用</el-tag>
+                                    </div>
+                                    <div class="series-brand">
+                                        {{ s.brand }} · {{ s.brand_type === 'own' ? '本品' : '竞品' }}
+                                        <span style="margin-left:6px;color:var(--text-muted)">{{ s.spec_count || 0 }}型 / {{ s.price_count || 0 }}价</span>
+                                    </div>
+                                </div>
+                                <div class="platform-tags">
+                                    <el-tag v-if="s.autohome_id" size="small" type="success" effect="plain">家</el-tag>
+                                    <el-tag v-if="s.dongchedi_id" size="small" type="warning" effect="plain">懂</el-tag>
+                                    <el-tag v-if="s.yiche_slug" size="small" type="danger" effect="plain">易</el-tag>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="right card">
+                        <div class="card-title">
+                            <span>{{ specTab.selectedName ? specTab.selectedName + ' - 车型列表' : '请选择车系' }}</span>
+                            <div v-if="specTab.selectedId" style="display:flex;gap:8px;align-items:center">
+                                <el-switch v-model="specTab.editSeries.is_active" size="small"
+                                           active-text="启用" inactive-text="停用"
+                                           @change="updateSeriesField('is_active', specTab.editSeries.is_active)"></el-switch>
+                                <el-popconfirm title="确认删除该车系及所有关联数据？" @confirm="deleteSeries(specTab.selectedId)">
+                                    <template #reference>
+                                        <el-button type="danger" text size="small">删除车系</el-button>
+                                    </template>
+                                </el-popconfirm>
+                            </div>
+                        </div>
+                        <div v-if="specTab.selectedId">
+                            <div style="display:flex;gap:8px;margin-bottom:14px;align-items:center">
+                                <el-tag :type="specTab.editSeries.autohome_id ? 'success' : 'info'"
+                                        :effect="specTab.editSeries.autohome_id ? 'light' : 'plain'" size="small">
+                                    {{ specTab.editSeries.autohome_id ? '汽车之家 #' + specTab.editSeries.autohome_id : '汽车之家 未关联' }}
+                                </el-tag>
+                                <el-tag :type="specTab.editSeries.dongchedi_id ? 'warning' : 'info'"
+                                        :effect="specTab.editSeries.dongchedi_id ? 'light' : 'plain'" size="small">
+                                    {{ specTab.editSeries.dongchedi_id ? '懂车帝 #' + specTab.editSeries.dongchedi_id : '懂车帝 未关联' }}
+                                </el-tag>
+                                <el-tag :type="specTab.editSeries.yiche_slug ? 'danger' : 'info'"
+                                        :effect="specTab.editSeries.yiche_slug ? 'light' : 'plain'" size="small">
+                                    {{ specTab.editSeries.yiche_slug ? '易车 #' + specTab.editSeries.yiche_slug : '易车 未关联' }}
+                                </el-tag>
+                            </div>
+
+                            <el-table :data="specTab.specs" stripe size="small">
+                                <el-table-column prop="name" label="车型名称" min-width="200" show-overflow-tooltip></el-table-column>
+                                <el-table-column prop="guide_price" label="指导价(万)" width="90">
+                                    <template #default="{row}">
+                                        <span v-if="row.guide_price" style="font-weight:500">{{ row.guide_price }}</span>
+                                        <span v-else style="color:#c0c4cc">-</span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="autohome_spec_id" label="之家ID" width="80"></el-table-column>
+                                <el-table-column prop="dongchedi_car_id" label="懂车帝ID" width="90"></el-table-column>
+                                <el-table-column prop="yiche_car_id" label="易车ID" width="80"></el-table-column>
+                                <el-table-column label="状态" width="55" align="center">
+                                    <template #default="{row}">
+                                        <el-switch v-model="row.is_active" size="small"
+                                                   @change="updateSpec(row.id, 'is_active', row.is_active)"></el-switch>
+                                    </template>
+                                </el-table-column>
+                            </el-table>
+                            <div v-if="!specTab.specs.length" class="empty-state">暂无车型数据，请先执行采集</div>
+                        </div>
+                        <div v-else class="empty-state">请从左侧选择一个车系</div>
+                    </div>
+                </div>
+
+                <el-dialog v-model="showAddSeries" title="添加车系" width="460px" @close="resetNewSeries">
+                    <el-form label-width="90px" size="default">
+                        <el-form-item label="车系名称">
+                            <el-input v-model="newSeries.name" placeholder="如：轩逸"
+                                      @input="newSeries.searched = false"></el-input>
+                        </el-form-item>
+                        <el-form-item label="品牌">
+                            <el-input v-model="newSeries.brand" placeholder="如：东风日产"></el-input>
+                        </el-form-item>
+                        <el-form-item label="类型">
+                            <el-radio-group v-model="newSeries.brand_type">
+                                <el-radio label="own">本品</el-radio>
+                                <el-radio label="competitor">竞品</el-radio>
+                            </el-radio-group>
+                        </el-form-item>
+                        <!-- 检索按钮（未检索时显示） -->
+                        <el-form-item label=" " v-if="!newSeries.searched">
+                            <el-button type="primary" plain size="small"
+                                       :loading="newSeries.searching"
+                                       :disabled="!newSeries.name.trim()"
+                                       @click="searchSeriesIds">
+                                {{ newSeries.searching ? '检索中...' : '检索平台ID' }}
+                            </el-button>
+                            <span style="font-size:12px;color:#909399;margin-left:8px">需先检索平台ID再保存</span>
+                        </el-form-item>
+                        <!-- 检索结果（可编辑） -->
+                        <template v-if="newSeries.searched">
+                            <el-form-item label="汽车之家ID">
+                                <el-input v-model.number="newSeries.autohome_id"
+                                          placeholder="未找到，可手动填写" style="width:160px"></el-input>
+                                <el-tag v-if="newSeries.autohome_id" type="success" size="small" style="margin-left:8px">已找到</el-tag>
+                                <el-tag v-else type="info" size="small" style="margin-left:8px">未找到</el-tag>
+                            </el-form-item>
+                            <el-form-item label="懂车帝ID">
+                                <el-input v-model.number="newSeries.dongchedi_id"
+                                          placeholder="未找到，可手动填写" style="width:160px"></el-input>
+                                <el-tag v-if="newSeries.dongchedi_id" type="success" size="small" style="margin-left:8px">已找到</el-tag>
+                                <el-tag v-else type="info" size="small" style="margin-left:8px">未找到</el-tag>
+                            </el-form-item>
+                            <el-form-item label="易车ID">
+                                <el-input v-model="newSeries.yiche_slug"
+                                          placeholder="未找到，可手动填写" style="width:160px"></el-input>
+                                <el-tag v-if="newSeries.yiche_slug" type="success" size="small" style="margin-left:8px">已找到</el-tag>
+                                <el-tag v-else type="info" size="small" style="margin-left:8px">未找到</el-tag>
+                            </el-form-item>
+                            <el-form-item label=" ">
+                                <el-button plain size="small" :loading="newSeries.searching" @click="searchSeriesIds">重新检索</el-button>
+                            </el-form-item>
+                        </template>
+                    </el-form>
+                    <template #footer>
+                        <el-button @click="showAddSeries = false">取消</el-button>
+                        <el-button type="primary" @click="addSeries" :loading="newSeries.saving"
+                                   :disabled="!newSeries.searched">
+                            {{ newSeries.saving ? '保存中...' : '确定保存' }}
+                        </el-button>
+                    </template>
+                </el-dialog>
+            </el-tab-pane>
+
+            <!-- ==================== Tab4: 经销商管理 ==================== -->
+            <el-tab-pane label="经销商管理" name="dealers">
+                <!-- 统计卡片 -->
+                <div v-if="dealerStats.total" style="display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-bottom:14px">
+                    <div style="padding:10px 12px;background:#f8f9fa;border-radius:6px;text-align:center;border:1px solid var(--border);cursor:pointer"
+                         :style="dealerFilter.match_status === '' ? {borderColor:'var(--accent)',background:'var(--accent-light)'} : {}"
+                         @click="dealerFilter.match_status='';loadDealers()">
+                        <div style="font-size:20px;font-weight:700;color:var(--text-primary)">{{ dealerStats.total }}</div>
+                        <div style="font-size:10px;color:var(--text-secondary)">总经销商</div>
+                    </div>
+                    <div style="padding:10px 12px;background:#f8f9fa;border-radius:6px;text-align:center;border:1px solid var(--border);cursor:pointer"
+                         :style="dealerFilter.match_status === 'unmatched' ? {borderColor:'var(--accent)',background:'var(--accent-light)'} : {}"
+                         @click="dealerFilter.match_status='unmatched';loadDealers()">
+                        <div style="font-size:20px;font-weight:700;color:var(--text-muted)">{{ dealerStats.unmatched }}</div>
+                        <div style="font-size:10px;color:var(--text-secondary)">未匹配</div>
+                    </div>
+                    <div style="padding:10px 12px;background:#f8f9fa;border-radius:6px;text-align:center;border:1px solid var(--border);cursor:pointer"
+                         :style="dealerFilter.match_status === 'auto_matched' ? {borderColor:'var(--accent)',background:'var(--accent-light)'} : {}"
+                         @click="dealerFilter.match_status='auto_matched';loadDealers()">
+                        <div style="font-size:20px;font-weight:700;color:var(--green)">{{ dealerStats.auto_matched }}</div>
+                        <div style="font-size:10px;color:var(--text-secondary)">自动匹配</div>
+                    </div>
+                    <div style="padding:10px 12px;background:#f8f9fa;border-radius:6px;text-align:center;border:1px solid var(--border);cursor:pointer"
+                         :style="dealerFilter.match_status === 'manual_matched' ? {borderColor:'var(--accent)',background:'var(--accent-light)'} : {}"
+                         @click="dealerFilter.match_status='manual_matched';loadDealers()">
+                        <div style="font-size:20px;font-weight:700;color:var(--orange)">{{ dealerStats.manual_matched }}</div>
+                        <div style="font-size:10px;color:var(--text-secondary)">手动匹配</div>
+                    </div>
+                    <div style="padding:10px 12px;background:#f0fff4;border-radius:6px;text-align:center;border:1px solid #c6f6d5">
+                        <div style="font-size:20px;font-weight:700;color:#38a169">{{ dealerStats.has_autohome }}</div>
+                        <div style="font-size:10px;color:var(--text-secondary)">汽车之家</div>
+                    </div>
+                    <div style="padding:10px 12px;background:#fffff0;border-radius:6px;text-align:center;border:1px solid #fefcbf">
+                        <div style="font-size:20px;font-weight:700;color:#c05621">{{ dealerStats.has_dongchedi }}</div>
+                        <div style="font-size:10px;color:var(--text-secondary)">懂车帝</div>
+                    </div>
+                    <div style="padding:10px 12px;background:#fff5f5;border-radius:6px;text-align:center;border:1px solid #fed7d7">
+                        <div style="font-size:20px;font-weight:700;color:#c53030">{{ dealerStats.has_yiche }}</div>
+                        <div style="font-size:10px;color:var(--text-secondary)">易车网</div>
+                    </div>
+                </div>
+
+                <!-- 待审核经销商 -->
+                <div class="card" v-if="pendingDealers.total > 0" style="margin-bottom:14px">
+                    <div class="card-title">
+                        <span>待审核经销商</span>
+                        <el-tag type="danger" size="small" effect="dark" style="margin-left:8px">{{ pendingDealers.total }}</el-tag>
+                    </div>
+                    <div class="filter-bar">
+                        <el-select v-model="pendingFilter.platform" placeholder="平台" clearable size="small" style="width:110px" @change="loadPendingDealers">
+                            <el-option label="汽车之家" value="autohome"></el-option>
+                            <el-option label="懂车帝" value="dongchedi"></el-option>
+                            <el-option label="易车网" value="yiche"></el-option>
+                        </el-select>
+                        <el-input v-model="pendingFilter.city" placeholder="城市" clearable size="small" style="width:120px"
+                                  @clear="loadPendingDealers" @keyup.enter="loadPendingDealers"></el-input>
+                        <el-button size="small" @click="loadPendingDealers">查询</el-button>
+                    </div>
+
+                    <el-table :data="pendingDealers.data" stripe size="small" max-height="350">
+                        <el-table-column label="平台" width="80">
+                            <template #default="{row}">
+                                <el-tag :type="row.platform==='autohome'?'success':(row.platform==='dongchedi'?'warning':'danger')" size="small" effect="dark">
+                                    {{ {autohome:'家',dongchedi:'懂',yiche:'易'}[row.platform] }}
+                                </el-tag>
+                            </template>
+                        </el-table-column>
+                        <el-table-column prop="platform_dealer_id" label="平台ID" width="100" show-overflow-tooltip></el-table-column>
+                        <el-table-column prop="name" label="名称" min-width="200" show-overflow-tooltip></el-table-column>
+                        <el-table-column prop="short_name" label="简称" width="100" show-overflow-tooltip></el-table-column>
+                        <el-table-column prop="city" label="城市" width="70"></el-table-column>
+                        <el-table-column prop="province" label="省份" width="70"></el-table-column>
+                        <el-table-column label="操作" width="170" align="center">
+                            <template #default="{row}">
+                                <el-button type="primary" text size="small" @click="openCreateDialog(row)">创建新经销商</el-button>
+                                <el-button type="success" text size="small" @click="openBindDialog(row)">绑定已有</el-button>
+                            </template>
+                        </el-table-column>
+                    </el-table>
+
+                    <div class="pagination-wrap" v-if="pendingDealers.total > 50">
+                        <el-pagination
+                            v-model:current-page="pendingFilter.page"
+                            :page-size="50"
+                            :total="pendingDealers.total"
+                            layout="total, prev, pager, next"
+                            small
+                            @current-change="loadPendingDealers"></el-pagination>
+                    </div>
+                </div>
+
+                <!-- 创建新经销商弹窗 -->
+                <el-dialog v-model="showCreateDialog" title="创建新经销商并绑定" width="450px">
+                    <el-form label-width="70px" size="small">
+                        <el-form-item label="名称">
+                            <el-input v-model="createForm.name"></el-input>
+                        </el-form-item>
+                        <el-form-item label="省份">
+                            <el-input v-model="createForm.province"></el-input>
+                        </el-form-item>
+                        <el-form-item label="城市">
+                            <el-input v-model="createForm.city"></el-input>
+                        </el-form-item>
+                        <el-form-item label="类型">
+                            <el-input v-model="createForm.dealer_type"></el-input>
+                        </el-form-item>
+                        <el-form-item label="平台">
+                            <el-tag :type="createForm.platform==='autohome'?'success':(createForm.platform==='dongchedi'?'warning':'danger')" size="small">
+                                {{ {autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'}[createForm.platform] }}
+                            </el-tag>
+                            <span style="margin-left:8px;color:#909399">ID: {{ createForm.platform_dealer_id }}</span>
+                        </el-form-item>
+                    </el-form>
+                    <template #footer>
+                        <el-button size="small" @click="showCreateDialog=false">取消</el-button>
+                        <el-button type="primary" size="small" @click="doCreateAndBind">确认创建</el-button>
+                    </template>
+                </el-dialog>
+
+                <!-- 绑定已有经销商弹窗 -->
+                <el-dialog v-model="showBindDialog" title="绑定到已有经销商" width="600px">
+                    <div style="margin-bottom:10px">
+                        <span style="color:#909399">待绑定：</span>
+                        <el-tag :type="bindTarget.platform==='autohome'?'success':(bindTarget.platform==='dongchedi'?'warning':'danger')" size="small">
+                            {{ {autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'}[bindTarget.platform] }}
+                        </el-tag>
+                        <span style="margin-left:4px">{{ bindTarget.name }}</span>
+                    </div>
+                    <el-input v-model="bindSearchKey" placeholder="搜索经销商名称" clearable size="small" style="margin-bottom:10px"
+                              @keyup.enter="searchBindCandidates"></el-input>
+                    <el-table :data="bindCandidates" stripe size="small" max-height="300">
+                        <el-table-column prop="name" label="名称" min-width="200" show-overflow-tooltip></el-table-column>
+                        <el-table-column prop="city" label="城市" width="70"></el-table-column>
+                        <el-table-column label="已有平台" width="100">
+                            <template #default="{row}">
+                                <el-tag v-if="row.autohome_dealer_id" size="small" type="success" effect="dark" style="margin:1px">家</el-tag>
+                                <el-tag v-if="row.dongchedi_dealer_id" size="small" type="warning" effect="dark" style="margin:1px">懂</el-tag>
+                                <el-tag v-if="row.yiche_dealer_id" size="small" type="danger" effect="dark" style="margin:1px">易</el-tag>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="操作" width="80" align="center">
+                            <template #default="{row}">
+                                <el-button type="primary" text size="small" @click="doBindToExisting(row.id)">绑定</el-button>
+                            </template>
+                        </el-table-column>
+                    </el-table>
+                </el-dialog>
+
+                <div class="card">
+                    <div class="card-title"><span>经销商列表</span></div>
+                    <div class="filter-bar">
+                        <el-input v-model="dealerFilter.search" placeholder="搜索经销商" clearable size="small" style="width:160px"
+                                  @clear="loadDealers" @keyup.enter="loadDealers"></el-input>
+                        <el-cascader v-model="dealerFilter.cityPath" :options="filterCityTree" :props="{checkStrictly: true}" placeholder="省份/城市" clearable size="small" filterable style="width:170px" @change="loadDealers"></el-cascader>
+                        <el-select v-model="dealerFilter.match_status" placeholder="匹配状态" clearable size="small" style="width:110px" @change="loadDealers">
+                            <el-option label="未匹配" value="unmatched"></el-option>
+                            <el-option label="自动匹配" value="auto_matched"></el-option>
+                            <el-option label="手动匹配" value="manual_matched"></el-option>
+                        </el-select>
+                        <el-select v-model="dealerFilter.platform" placeholder="平台覆盖" clearable size="small" style="width:110px" @change="loadDealers">
+                            <el-option label="汽车之家" value="autohome"></el-option>
+                            <el-option label="懂车帝" value="dongchedi"></el-option>
+                            <el-option label="易车网" value="yiche"></el-option>
+                        </el-select>
+                        <el-button type="primary" size="small" @click="loadDealers">查询</el-button>
+                    </div>
+
+                    <el-table :data="dealers.data" stripe size="small" v-loading="dealers.loading">
+                        <el-table-column type="expand">
+                            <template #default="{row}">
+                                <div style="padding:12px 20px">
+                                    <el-descriptions :column="3" size="small" border>
+                                        <el-descriptions-item label="汽车之家">
+                                            <template v-if="row.autohome_dealer_id">
+                                                <el-tag type="success" size="small" effect="plain">ID: {{ row.autohome_dealer_id }}</el-tag>
+                                                <span style="margin-left:4px">{{ row.autohome_name }}</span>
+                                            </template>
+                                            <span v-else style="color:#c0c4cc">未关联</span>
+                                        </el-descriptions-item>
+                                        <el-descriptions-item label="懂车帝">
+                                            <template v-if="row.dongchedi_dealer_id">
+                                                <el-tag type="warning" size="small" effect="plain">ID: {{ row.dongchedi_dealer_id }}</el-tag>
+                                                <span style="margin-left:4px">{{ row.dongchedi_name }}</span>
+                                            </template>
+                                            <span v-else style="color:#c0c4cc">未关联</span>
+                                        </el-descriptions-item>
+                                        <el-descriptions-item label="易车网">
+                                            <template v-if="row.yiche_dealer_id">
+                                                <el-tag type="danger" size="small" effect="plain">ID: {{ row.yiche_dealer_id }}</el-tag>
+                                                <span style="margin-left:4px">{{ row.yiche_name }}</span>
+                                            </template>
+                                            <span v-else style="color:#c0c4cc">未关联</span>
+                                        </el-descriptions-item>
+                                    </el-descriptions>
+                                </div>
+                            </template>
+                        </el-table-column>
+                        <el-table-column prop="name" label="经销商名称" min-width="200" show-overflow-tooltip></el-table-column>
+                        <el-table-column prop="province" label="省份" width="65"></el-table-column>
+                        <el-table-column prop="city" label="城市" width="65"></el-table-column>
+                        <el-table-column prop="dealer_type" label="类型" width="55"></el-table-column>
+                        <el-table-column label="平台覆盖" width="120">
+                            <template #default="{row}">
+                                <el-tag v-if="row.autohome_dealer_id" size="small" type="success" effect="dark" style="margin:1px">家</el-tag>
+                                <el-tag v-if="row.dongchedi_dealer_id" size="small" type="warning" effect="dark" style="margin:1px">懂</el-tag>
+                                <el-tag v-if="row.yiche_dealer_id" size="small" type="danger" effect="dark" style="margin:1px">易</el-tag>
+                                <span v-if="!row.autohome_dealer_id && !row.dongchedi_dealer_id && !row.yiche_dealer_id" style="color:#c0c4cc">-</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column prop="match_status" label="匹配" width="75">
+                            <template #default="{row}">
+                                <el-tag :type="row.match_status === 'unmatched' ? 'info' : (row.match_status === 'auto_matched' ? 'success' : 'warning')" size="small" effect="dark">
+                                    {{ {unmatched:'未匹配', auto_matched:'自动', manual_matched:'手动'}[row.match_status] || row.match_status }}
+                                </el-tag>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="操作" width="70" align="center">
+                            <template #default="{row}">
+                                <el-button v-if="row.match_status !== 'unmatched'" type="danger" text size="small" @click="unmatchDealer(row.id)">取消</el-button>
+                            </template>
+                        </el-table-column>
+                    </el-table>
+
+                    <div class="pagination-wrap">
+                        <el-pagination
+                            v-model:current-page="dealers.page"
+                            :page-size="dealers.size"
+                            :total="dealers.total"
+                            layout="total, prev, pager, next"
+                            small
+                            @current-change="loadDealers"></el-pagination>
+                    </div>
+                </div>
+            </el-tab-pane>
+
+            <!-- ==================== Tab5: 数据核对 (重新设计) ==================== -->
+            <el-tab-pane label="数据核对" name="verify">
+                <div class="verify-sub-tabs">
+                    <div class="verify-sub-tab" :class="{active: verifyTab === 'matrix'}" @click="verifyTab = 'matrix'">数据矩阵</div>
+                    <div class="verify-sub-tab" :class="{active: verifyTab === 'detail'}" @click="verifyTab = 'detail'; loadPrices()">报价明细</div>
+                </div>
+
+                <!-- 子标签1: 数据矩阵 -->
+                <div v-if="verifyTab === 'matrix'">
+                    <div class="filter-bar">
+                        <span style="font-size:12px;font-weight:500;color:var(--text-secondary)">采集日期：</span>
+                        <el-select v-model="matrixDate" placeholder="选择日期" size="small" style="width:140px" @change="loadMatrix">
+                            <el-option v-for="d in filterDates" :key="d" :label="d" :value="d"></el-option>
+                        </el-select>
+                        <span v-if="matrixData.date" style="font-size:12px;color:var(--text-muted)">
+                            共 {{ matrixData.matrix.length }} 个车系
+                        </span>
+                    </div>
+
+                    <div v-if="matrixData.matrix.length" style="overflow-x:auto">
+                        <table class="matrix-table">
+                            <thead>
+                                <tr>
+                                    <th style="text-align:left;min-width:120px">车系</th>
+                                    <th class="th-autohome" colspan="2">汽车之家</th>
+                                    <th class="th-dongchedi" colspan="2">懂车帝</th>
+                                    <th class="th-yiche" colspan="2">易车网</th>
+                                </tr>
+                                <tr>
+                                    <th style="text-align:left;font-size:10px;color:var(--text-muted)">品牌/车系</th>
+                                    <th class="th-autohome" style="font-size:10px">经销商/报价</th>
+                                    <th class="th-autohome" style="font-size:10px">均价(万)</th>
+                                    <th class="th-dongchedi" style="font-size:10px">经销商/报价</th>
+                                    <th class="th-dongchedi" style="font-size:10px">均价(万)</th>
+                                    <th class="th-yiche" style="font-size:10px">经销商/报价</th>
+                                    <th class="th-yiche" style="font-size:10px">均价(万)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="row in matrixData.matrix" :key="row.series_id">
+                                    <td class="td-series">
+                                        {{ row.series_name }}
+                                        <span class="brand-tag" :class="row.brand_type === 'own' ? 'brand-own' : 'brand-comp'">
+                                            {{ row.brand_type === 'own' ? '本品' : '竞品' }}
+                                        </span>
+                                    </td>
+                                    <template v-for="platform in ['autohome', 'dongchedi', 'yiche']" :key="platform">
+                                        <template v-if="row.platforms[platform]">
+                                            <td>
+                                                <div class="matrix-cell" :class="'mc-' + platform" @click="drillDown(row, platform)">
+                                                    <div class="mc-count">{{ row.platforms[platform].dealer_count }}商 / {{ row.platforms[platform].price_count }}条</div>
+                                                </div>
+                                            </td>
+                                            <td>
+                                                <div class="matrix-cell" :class="'mc-' + platform" @click="drillDown(row, platform)">
+                                                    <div class="mc-price">{{ row.platforms[platform].avg_price }}</div>
+                                                    <div class="mc-count">{{ row.platforms[platform].min_price }} ~ {{ row.platforms[platform].max_price }}</div>
+                                                </div>
+                                            </td>
+                                        </template>
+                                        <template v-else>
+                                            <td colspan="2">
+                                                <div class="matrix-cell mc-empty">
+                                                    <div class="mc-price">-</div>
+                                                </div>
+                                            </td>
+                                        </template>
+                                    </template>
+                                </tr>
+                                <!-- 总计行 -->
+                                <tr class="matrix-total" v-if="matrixData.matrix.length">
+                                    <td class="td-series" style="font-weight:700">总计</td>
+                                    <template v-for="platform in ['autohome', 'dongchedi', 'yiche']" :key="platform">
+                                        <td>{{ matrixTotals[platform]?.dealer_count || 0 }}商 / {{ matrixTotals[platform]?.price_count || 0 }}条</td>
+                                        <td style="font-weight:700">{{ matrixTotals[platform]?.avg_price || '-' }}</td>
+                                    </template>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div v-else class="empty-state">{{ matrixData.date ? '该日期暂无数据' : '请选择采集日期' }}</div>
+                </div>
+
+                <!-- 子标签2: 报价明细 -->
+                <div v-if="verifyTab === 'detail'">
+                    <div class="filter-bar">
+                        <el-select v-model="priceFilter.series_name" placeholder="车系" clearable size="small" filterable style="width:110px" @change="loadPrices">
+                            <el-option v-for="s in filterSeries" :key="s" :label="s" :value="s"></el-option>
+                        </el-select>
+                        <el-cascader v-model="priceFilter.cityPath" :options="filterCityTree" :props="{checkStrictly: true}" placeholder="省份/城市" clearable size="small" filterable style="width:170px" @change="loadPrices"></el-cascader>
+                        <el-select v-model="priceFilter.source" placeholder="来源" clearable size="small" style="width:90px" @change="loadPrices">
+                            <el-option label="汽车之家" value="autohome"></el-option>
+                            <el-option label="懂车帝" value="dongchedi"></el-option>
+                            <el-option label="易车网" value="yiche"></el-option>
+                        </el-select>
+                        <el-select v-model="priceFilter.crawl_date" placeholder="日期" clearable size="small" style="width:120px" @change="loadPrices">
+                            <el-option v-for="d in filterDates" :key="d" :label="d" :value="d"></el-option>
+                        </el-select>
+                        <el-select v-model="priceFilter.price_level" placeholder="数据类型" clearable size="small" style="width:100px" @change="loadPrices">
+                            <el-option label="经销商报价" value="dealer"></el-option>
+                            <el-option label="参考价" value="reference"></el-option>
+                        </el-select>
+                        <el-input v-model="priceFilter.dealer_search" placeholder="搜索经销商" clearable size="small" style="width:140px"
+                                  @clear="loadPrices" @keyup.enter="loadPrices"></el-input>
+                        <el-button type="primary" size="small" @click="loadPrices">查询</el-button>
+                    </div>
+
+                    <el-table :data="prices.data" stripe size="small" v-loading="prices.loading">
+                        <el-table-column prop="crawl_date" label="日期" width="90"></el-table-column>
+                        <el-table-column prop="dealer_province" label="省份" width="55"></el-table-column>
+                        <el-table-column prop="dealer_city" label="城市" width="55"></el-table-column>
+                        <el-table-column prop="dealer_name" label="经销商" min-width="160" show-overflow-tooltip></el-table-column>
+                        <el-table-column prop="series_name" label="车系" width="65"></el-table-column>
+                        <el-table-column prop="spec_name" label="车型" min-width="170" show-overflow-tooltip>
+                            <template #default="{row}">
+                                <span v-if="row.spec_name">{{ row.spec_name }}</span>
+                                <span v-else style="color:#c0c4cc">车系级</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column prop="dealer_price" label="报价(万)" width="80" align="right">
+                            <template #default="{row}"><span style="font-weight:700;color:var(--accent)">{{ row.dealer_price }}</span></template>
+                        </el-table-column>
+                        <el-table-column prop="guide_price" label="指导价(万)" width="80" align="right">
+                            <template #default="{row}"><span style="color:#909399">{{ row.guide_price }}</span></template>
+                        </el-table-column>
+                        <el-table-column prop="discount" label="优惠" width="70" align="right">
+                            <template #default="{row}">
+                                <span v-if="row.discount" style="color:var(--green);font-weight:600">-{{ row.discount }}</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column prop="source" label="来源" width="65" align="center">
+                            <template #default="{row}">
+                                <el-tag :type="{autohome:'success',dongchedi:'warning',yiche:'danger'}[row.source]" size="small" effect="dark">
+                                    {{ {autohome:'之家',dongchedi:'懂车帝',yiche:'易车'}[row.source] || row.source }}
+                                </el-tag>
+                            </template>
+                        </el-table-column>
+                        <el-table-column prop="price_level" label="类型" width="55" align="center">
+                            <template #default="{row}">
+                                <el-tag :type="row.price_level === 'dealer' ? '' : 'info'" size="small">
+                                    {{ row.price_level === 'dealer' ? '报价' : '参考' }}
+                                </el-tag>
+                            </template>
+                        </el-table-column>
+                    </el-table>
+
+                    <div class="pagination-wrap">
+                        <el-pagination
+                            v-model:current-page="prices.page"
+                            :page-size="prices.size"
+                            :total="prices.total"
+                            layout="total, prev, pager, next"
+                            small
+                            @current-change="loadPrices"></el-pagination>
+                    </div>
+                </div>
+
+                <!-- 下钻弹窗 -->
+                <el-dialog v-model="drillVisible" :title="drillTitle" width="960px" top="5vh">
+                    <div class="drill-header-stats">
+                        <div class="drill-stat">
+                            <div class="ds-val">{{ drillData.distinct_dealers || 0 }}</div>
+                            <div class="ds-label">经销商数</div>
+                        </div>
+                        <div class="drill-stat">
+                            <div class="ds-val">{{ drillData.total || 0 }}</div>
+                            <div class="ds-label">报价条数</div>
+                        </div>
+                        <div class="drill-stat" v-if="drillData.avg_price">
+                            <div class="ds-val" style="color:var(--accent)">{{ drillData.avg_price }}</div>
+                            <div class="ds-label">均价(万)</div>
+                        </div>
+                    </div>
+                    <el-table :data="drillData.data || []" stripe size="small" max-height="460">
+                        <el-table-column prop="dealer_province" label="省份" width="60"></el-table-column>
+                        <el-table-column prop="dealer_city" label="城市" width="60"></el-table-column>
+                        <el-table-column prop="dealer_name" label="经销商" min-width="180" show-overflow-tooltip></el-table-column>
+                        <el-table-column prop="spec_name" label="车型" min-width="200" show-overflow-tooltip>
+                            <template #default="{row}">
+                                <span v-if="row.spec_name">{{ row.spec_name }}</span>
+                                <span v-else style="color:#c0c4cc">车系级</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column prop="dealer_price" label="报价(万)" width="85" align="right">
+                            <template #default="{row}"><span style="font-weight:700;color:var(--accent)">{{ row.dealer_price }}</span></template>
+                        </el-table-column>
+                        <el-table-column prop="guide_price" label="指导价(万)" width="85" align="right"></el-table-column>
+                        <el-table-column prop="discount" label="优惠" width="70" align="right">
+                            <template #default="{row}">
+                                <span v-if="row.discount" style="color:var(--green);font-weight:600">-{{ row.discount }}</span>
+                            </template>
+                        </el-table-column>
+                    </el-table>
+                    <div style="display:flex;justify-content:flex-end;margin-top:12px">
+                        <el-pagination
+                            v-model:current-page="drillPage"
+                            :page-size="drillSize"
+                            :total="drillData.total || 0"
+                            layout="total, prev, pager, next"
+                            small
+                            @current-change="loadDrillPage">
+                        </el-pagination>
+                    </div>
+                </el-dialog>
+            </el-tab-pane>
+        </el-tabs>
+
+        <!-- 原始数据详情弹窗（全局） -->
+        <el-dialog v-model="originDetailVisible" :title="'原始数据详情' + (originStats.task_id ? ' (任务#' + originStats.task_id + ')' : '')" width="900px" destroy-on-close>
+            <div class="origin-platform-tabs">
+                <div v-for="p in ['autohome','dongchedi','yiche']" :key="p"
+                     class="origin-platform-tab" :class="{active: originDetail.platform === p}"
+                     @click="switchOriginPlatform(p)">
+                    {{ {autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'}[p] }}
+                </div>
             </div>
-            <div>
-              <div style="font-size:12px;color:#909399;margin-bottom:4px">品牌*</div>
-              <el-input v-model="newSeries.brand" placeholder="如：东风日产" size="small" style="width:120px"/>
+            <div style="display:flex;gap:0;margin-bottom:12px;border-bottom:1px solid var(--border)">
+                <div v-for="t in ['spec','dealer','price']" :key="t"
+                     style="padding:6px 16px;cursor:pointer;font-size:12px;font-weight:500;transition:all 0.15s;border-bottom:2px solid transparent;margin-bottom:-1px"
+                     :style="originDetail.tab === t ? {color:'var(--accent)',borderBottomColor:'var(--accent)'} : {color:'var(--text-secondary)'}"
+                     @click="switchOriginTab(t)">
+                    {{ {spec:'车型',dealer:'经销商',price:'报价'}[t] }} ({{ (originStats.platforms[originDetail.platform] || {})[t] || 0 }})
+                </div>
             </div>
-            <div>
-              <div style="font-size:12px;color:#909399;margin-bottom:4px">类型</div>
-              <el-select v-model="newSeries.brand_type" size="small" style="width:100px">
-                <el-option label="本品" value="own"/><el-option label="竞品" value="competitor"/>
-              </el-select>
+            <el-table :data="originDetail.data" size="small" stripe max-height="400" v-loading="originDetail.loading">
+                <el-table-column v-for="col in originDetailCols" :key="col.prop" :prop="col.prop" :label="col.label" :width="col.width" show-overflow-tooltip></el-table-column>
+            </el-table>
+            <div class="pagination-wrap">
+                <el-pagination small layout="total, prev, pager, next" :total="originDetail.total"
+                    :page-size="50" :current-page="originDetail.page" @current-change="loadOriginDetail"></el-pagination>
             </div>
-            <div>
-              <div style="font-size:12px;color:#909399;margin-bottom:4px">汽车之家ID</div>
-              <el-input v-model.number="newSeries.autohome_id" placeholder="如：425" size="small" style="width:100px"/>
+        </el-dialog>
+
+        <!-- 任务详情弹窗（全局） -->
+        <el-dialog v-model="taskDetailVisible" :title="'任务 #' + taskDetail.id + ' 详情'" width="900px" destroy-on-close>
+            <!-- 基本信息 -->
+            <div class="task-detail-grid">
+                <div class="task-detail-item">
+                    <div class="td-label">采集目标</div>
+                    <div class="td-val">{{ taskDetail.scope === 'all' ? '全量采集' : taskDetail.series_name }}</div>
+                </div>
+                <div class="task-detail-item">
+                    <div class="td-label">数据源</div>
+                    <div class="td-val">{{ taskDetail.source }}</div>
+                </div>
+                <div class="task-detail-item">
+                    <div class="td-label">状态</div>
+                    <div class="td-val">
+                        <el-tag :type="statusTagType(taskDetail.status)" size="small" effect="dark">
+                            {{ {pending:'等待中',running:'采集中',done:'已完成',error:'出错'}[taskDetail.status] || taskDetail.status }}
+                        </el-tag>
+                    </div>
+                </div>
+                <div class="task-detail-item">
+                    <div class="td-label">开始时间</div>
+                    <div class="td-val" style="font-size:12px">{{ taskDetail.created_at }}</div>
+                </div>
+                <div class="task-detail-item">
+                    <div class="td-label">完成时间</div>
+                    <div class="td-val" style="font-size:12px">{{ taskDetail.finished_at || '-' }}</div>
+                </div>
+                <div class="task-detail-item">
+                    <div class="td-label">最终同步报价</div>
+                    <div class="td-val" style="color:var(--accent)">{{ taskDetail.total || 0 }} 条</div>
+                </div>
             </div>
-            <div>
-              <div style="font-size:12px;color:#909399;margin-bottom:4px">懂车帝ID</div>
-              <el-input v-model.number="newSeries.dongchedi_id" placeholder="自动搜索" size="small" style="width:100px"/>
+
+            <!-- ========== 数据管道 ========== -->
+            <div class="pipeline" v-if="taskDetail.progress">
+                <!-- Stage 1: 采集入库 -->
+                <div class="pipeline-stage">
+                    <div class="pipeline-stage-header">
+                        <div class="pipeline-stage-num" style="background:var(--green)">1</div>
+                        <div class="pipeline-stage-title">采集入库</div>
+                        <span style="font-size:11px;color:var(--text-muted)">调用平台接口，写入原始数据表</span>
+                    </div>
+                    <div class="pipeline-metrics" v-if="taskDetail.progress.origin">
+                        <template v-for="platform in ['ah', 'dcd', 'yc']" :key="platform">
+                            <div class="pipeline-metric" v-if="(taskDetail.progress.origin[platform+'_prices'] || 0) > 0">
+                                <div class="pm-val" :style="{color: {ah:'var(--green)',dcd:'var(--orange)',yc:'var(--red)'}[platform]}">
+                                    {{ taskDetail.progress.origin[platform+'_prices'] }}
+                                </div>
+                                <div class="pm-label">{{ {ah:'汽车之家',dcd:'懂车帝',yc:'易车网'}[platform] }}</div>
+                                <div class="pm-sub">
+                                    {{ taskDetail.progress.origin[platform+'_specs'] || 0 }}车型 /
+                                    {{ taskDetail.progress.origin[platform+'_dealers'] || 0 }}经销商
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+                <div class="pipeline-arrow">↓</div>
+
+                <!-- Stage 2: 同步聚合 -->
+                <div class="pipeline-stage">
+                    <div class="pipeline-stage-header">
+                        <div class="pipeline-stage-num" style="background:#8b5cf6">2</div>
+                        <div class="pipeline-stage-title">同步聚合</div>
+                        <span style="font-size:11px;color:var(--text-muted)">跨平台匹配，映射到统一表</span>
+                    </div>
+                    <div class="pipeline-metrics" v-if="taskDetail.progress.sync && !taskDetail.progress.sync.error">
+                        <div class="pipeline-metric" v-if="taskDetail.progress.sync.spec">
+                            <div class="pm-val" style="color:#8b5cf6">{{ (taskDetail.progress.sync.spec.matched||0) + (taskDetail.progress.sync.spec.created||0) }}</div>
+                            <div class="pm-label">车型</div>
+                            <div class="pm-sub">{{ taskDetail.progress.sync.spec.matched||0 }}匹配 + {{ taskDetail.progress.sync.spec.created||0 }}新建</div>
+                        </div>
+                        <div class="pipeline-metric" v-if="taskDetail.progress.sync.dealer">
+                            <div class="pm-val" style="color:#8b5cf6">{{ (taskDetail.progress.sync.dealer.matched||0) + (taskDetail.progress.sync.dealer.created||0) }}</div>
+                            <div class="pm-label">经销商</div>
+                            <div class="pm-sub">{{ taskDetail.progress.sync.dealer.matched||0 }}匹配 + {{ taskDetail.progress.sync.dealer.created||0 }}新建</div>
+                        </div>
+                        <div class="pipeline-metric pm-highlight" v-if="taskDetail.progress.sync.price">
+                            <div class="pm-val" style="color:var(--accent)">{{ taskDetail.progress.sync.price.synced || 0 }}</div>
+                            <div class="pm-label">同步报价</div>
+                            <div class="pm-sub">最终入库数</div>
+                        </div>
+                        <div class="pipeline-metric pm-error" v-if="(taskDetail.progress.sync.price||{}).skipped_spec + (taskDetail.progress.sync.price||{}).skipped_dealer > 0">
+                            <div class="pm-val" style="color:var(--red)">{{ (taskDetail.progress.sync.price.skipped_spec||0) + (taskDetail.progress.sync.price.skipped_dealer||0) }}</div>
+                            <div class="pm-label">跳过</div>
+                            <div class="pm-sub">{{ taskDetail.progress.sync.price.skipped_spec||0 }}车型 + {{ taskDetail.progress.sync.price.skipped_dealer||0 }}经销商</div>
+                        </div>
+                    </div>
+                    <div v-if="taskDetail.progress.sync && taskDetail.progress.sync.error" style="color:var(--red);font-size:12px">
+                        同步出错: {{ taskDetail.progress.sync.error }}
+                    </div>
+                </div>
             </div>
-            <div>
-              <div style="font-size:12px;color:#909399;margin-bottom:4px">易车slug</div>
-              <el-input v-model="newSeries.yiche_slug" placeholder="如：xuanyi" size="small" style="width:120px"/>
+
+            <!-- API调用汇总 -->
+            <div v-if="Object.keys(taskDetail.platform_summary||{}).length" class="api-summary-cards">
+                <div v-for="(stats, platform) in taskDetail.platform_summary" :key="platform" class="api-summary-card">
+                    <el-tag :type="{autohome:'success',dongchedi:'warning',yiche:'danger'}[platform]" size="small" effect="dark">
+                        {{ {autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'}[platform] || platform }}
+                    </el-tag>
+                    <div class="asc-row">
+                        <div><div class="asc-num" style="color:var(--green)">{{ stats.success }}</div><div class="asc-lbl">成功</div></div>
+                        <div><div class="asc-num" style="color:var(--red)">{{ stats.failed }}</div><div class="asc-lbl">失败</div></div>
+                        <div><div class="asc-num" style="color:var(--accent)">{{ stats.avg_ms }}ms</div><div class="asc-lbl">平均耗时</div></div>
+                    </div>
+                </div>
             </div>
-            <el-button type="primary" size="small" @click="addSeries">保存</el-button>
-            <el-button size="small" @click="showAddSeries=false">取消</el-button>
-          </div>
-        </div>
-        <table class="series-table">
-          <thead>
-            <tr><th>ID</th><th>车系名称</th><th>品牌</th><th>类型</th><th>汽车之家ID</th><th>懂车帝ID</th><th>易车slug</th><th>状态</th><th>操作</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="s in seriesList" :key="s.id">
-              <td>{{ s.id }}</td>
-              <td style="font-weight:600">{{ s.name }}</td>
-              <td>{{ s.brand }}</td>
-              <td><span class="badge" :class="s.brand_type">{{ s.brand_type==='own'?'本品':'竞品' }}</span></td>
-              <td>{{ s.autohome_id || '-' }}</td>
-              <td>{{ s.dongchedi_id || '-' }}</td>
-              <td>{{ s.yiche_slug || '-' }}</td>
-              <td><el-switch v-model="s.is_active" @change="toggleSeries(s)" size="small"/></td>
-              <td><el-button size="small" type="danger" text @click="deleteSeries(s)">删除</el-button></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+
+            <!-- 错误分类 -->
+            <div v-if="Object.keys(taskDetail.error_types||{}).length" style="margin-bottom:12px">
+                <div style="font-size:12px;font-weight:600;margin-bottom:6px">错误分类</div>
+                <div class="error-type-pills">
+                    <el-tag v-for="(count, etype) in taskDetail.error_types" :key="etype" type="danger" size="small" effect="plain">
+                        {{ etype }}: {{ count }}
+                    </el-tag>
+                </div>
+            </div>
+
+            <!-- API 调用日志 -->
+            <div v-if="taskDetail.api_logs && taskDetail.api_logs.length">
+                <div style="font-size:12px;font-weight:600;margin-bottom:6px">API 调用日志 (最近200条)</div>
+                <el-table :data="taskDetail.api_logs" size="small" stripe max-height="300">
+                    <el-table-column prop="platform" label="平台" width="80">
+                        <template #default="{row}">
+                            <el-tag :type="{autohome:'success',dongchedi:'warning',yiche:'danger'}[row.platform]" size="small">
+                                {{ {autohome:'之家',dongchedi:'懂车帝',yiche:'易车'}[row.platform] || row.platform }}
+                            </el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="api_name" label="接口" width="80" show-overflow-tooltip></el-table-column>
+                    <el-table-column prop="success" label="结果" width="60">
+                        <template #default="{row}">
+                            <el-tag :type="row.success ? 'success' : 'danger'" size="small" effect="plain">{{ row.success ? '成功' : '失败' }}</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="duration_ms" label="耗时" width="70">
+                        <template #default="{row}">{{ row.duration_ms ? row.duration_ms + 'ms' : '-' }}</template>
+                    </el-table-column>
+                    <el-table-column prop="error_type" label="错误类型" width="100" show-overflow-tooltip></el-table-column>
+                    <el-table-column prop="error_msg" label="错误信息" show-overflow-tooltip></el-table-column>
+                    <el-table-column prop="created_at" label="时间" width="150" show-overflow-tooltip></el-table-column>
+                </el-table>
+            </div>
+        </el-dialog>
     </div>
-  </div>
 </div>
 
+<script src="/static/vue.global.prod.js"></script>
+<script src="/static/element-plus.min.js"></script>
 <script>
-const { createApp, ref, reactive, computed, onMounted } = Vue;
-
-// 用原生fetch替代axios
-async function api(url, opts = {}) {
-  const resp = await fetch(url, opts);
-  return resp.json();
-}
-function qs(params) {
-  const s = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) {
-    if (v !== '' && v !== null && v !== undefined) s.append(k, v);
-  }
-  return s.toString();
-}
+const { createApp, ref, reactive, computed, onMounted, onUnmounted } = Vue;
 
 const app = createApp({
-  setup() {
-    const activeTab = ref('dashboard');
-    const crawlInput = ref('');
-    const crawling = ref(false);
-    const crawlSources = ref(['autohome', 'dongchedi', 'yiche']);
-    const crawlScope = ref('single');
-    const currentTask = ref(null);
-    const taskHistory = ref([]);
-    const overview = ref({});
-    const provinceStats = ref([]);
-    const prices = ref({ total: 0, data: [] });
-    const filters = ref({ series: [], provinces: [], dates: [], sources: [] });
-    const filter = reactive({ series_name: '', province: '', source: '', crawl_date: '', brand_type: '', page: 1, size: 20 });
-    const seriesList = ref([]);
-    const showAddSeries = ref(false);
-    const newSeries = reactive({ name: '', brand: '', brand_type: 'competitor', autohome_id: null, dongchedi_id: null, yiche_slug: '' });
+    setup() {
+        const activeTab = ref('overview');
 
-    const maxProvinceCount = computed(() => Math.max(...provinceStats.value.map(p => p.count), 1));
-    const statusType = (s) => ({ pending: 'info', running: 'warning', done: 'success', error: 'danger' }[s] || 'info');
-    const statusText = (s) => ({ pending: '等待中', running: '采集中', done: '已完成', error: '失败' }[s] || s);
-    const sourceLabel = (s) => ({ autohome: '汽车之家', dongchedi: '懂车帝', yiche: '易车网' }[s] || s);
+        // ========== 概览 ==========
+        const overviewLoading = ref(true);
+        const overview = reactive({
+            total_records: 0, total_series: 0, total_dealers: 0, total_specs: 0,
+            total_cities: 0, matched_dealers: 0, match_rate: 0,
+            latest_date: '', source_stats: {}, ref_count: 0,
+        });
+        const provinceStats = ref([]);
+        const originStats = reactive({
+            task_id: null,
+            platforms: { autohome: {spec:0,dealer:0,price:0}, dongchedi: {spec:0,dealer:0,price:0}, yiche: {spec:0,dealer:0,price:0} },
+            api_calls: { total: 0, failed: 0 },
+        });
 
-    async function querySeries(q, cb) {
-      const data = await api('/api/series/suggest?' + qs({ q }));
-      cb(data.map(v => ({ value: v })));
-    }
-    function handleSelect(item) { crawlInput.value = item.value; }
+        // ========== 任务详情弹窗 ==========
+        const taskDetailVisible = ref(false);
+        const taskDetail = reactive({
+            id: 0, series_name: '', source: '', scope: '', status: '', total: 0,
+            message: '', progress: null, created_at: '', finished_at: '',
+            platform_summary: {}, error_types: {}, api_logs: [],
+        });
 
-    async function startCrawl() {
-      if (!crawlInput.value && crawlScope.value === 'single') return;
-      crawling.value = true;
-      try {
-        const params = qs({ series_name: crawlInput.value || '全部', sources: crawlSources.value.join(','), scope: crawlScope.value });
-        const data = await api('/api/crawl/start?' + params, { method: 'POST' });
-        pollTask(data.task_id);
-      } catch (e) {
-        ElementPlus.ElMessage.error('启动失败');
-        crawling.value = false;
-      }
-    }
-
-    function quickCrawl(name) {
-      crawlInput.value = name;
-      crawlScope.value = 'single';
-      startCrawl();
-    }
-    function crawlAll() {
-      crawlInput.value = '全部';
-      crawlScope.value = 'all';
-      startCrawl();
-    }
-
-    let pollTimer = null;
-    function pollTask(taskId) {
-      if (pollTimer) clearInterval(pollTimer);
-      pollTimer = setInterval(async () => {
-        const data = await api(`/api/crawl/status/${taskId}`);
-        currentTask.value = data;
-        if (data.status === 'done' || data.status === 'error') {
-          clearInterval(pollTimer);
-          crawling.value = false;
-          if (data.status === 'done') ElementPlus.ElMessage.success(`采集完成! 共${data.total}条`);
-          else ElementPlus.ElMessage.error(data.message);
-          refresh();
+        async function openTaskDetail(taskId) {
+            taskDetailVisible.value = true;
+            Object.assign(taskDetail, { id: taskId, platform_summary: {}, error_types: {}, api_logs: [], progress: null });
+            try {
+                const res = await fetch(`/api/crawl/detail/${taskId}`).then(r => r.json());
+                Object.assign(taskDetail, res);
+            } catch (e) {}
         }
-      }, 2000);
-    }
 
-    async function loadPrices() {
-      prices.value = await api('/api/prices?' + qs(filter));
-    }
-    async function loadSeries() {
-      seriesList.value = await api('/api/series');
-    }
+        const pipelineDedupCount = computed(() => {
+            const p = taskDetail.progress;
+            if (!p || !p.crawl || !p.origin) return 0;
+            const apiTotal = Object.values(p.crawl).reduce((s, v) => s + (typeof v === 'number' ? v : 0), 0);
+            const o = p.origin;
+            const dbTotal = (o.ah_prices||0) + (o.dcd_prices||0) + (o.yc_prices||0);
+            return Math.max(0, apiTotal - dbTotal);
+        });
 
-    async function addSeries() {
-      const data = await api('/api/series?' + qs(newSeries), { method: 'POST' });
-      if (data.error) { ElementPlus.ElMessage.warning(data.error); return; }
-      ElementPlus.ElMessage.success(data.message);
-      showAddSeries.value = false;
-      Object.assign(newSeries, { name: '', brand: '', brand_type: 'competitor', autohome_id: null, dongchedi_id: null, yiche_slug: '' });
-      loadSeries();
-    }
+        // ========== 原始数据详情弹窗 ==========
+        const originDetailVisible = ref(false);
+        const originDetail = reactive({ platform: 'autohome', tab: 'spec', data: [], total: 0, page: 1, loading: false });
 
-    async function toggleSeries(s) {
-      await api(`/api/series/${s.id}?is_active=${s.is_active}`, { method: 'PUT' });
-    }
-    async function deleteSeries(s) {
-      if (!confirm(`确定删除「${s.name}」？`)) return;
-      await api(`/api/series/${s.id}`, { method: 'DELETE' });
-      loadSeries();
-    }
+        const originDetailCols = computed(() => {
+            const p = originDetail.platform;
+            const t = originDetail.tab;
+            if (t === 'spec') {
+                return [
+                    { prop: 'series_name', label: '车系', width: 80 },
+                    { prop: 'name', label: '车型名称', width: 260 },
+                    { prop: 'guide_price', label: '指导价(万)', width: 90 },
+                    { prop: 'is_active', label: '在售', width: 60 },
+                    { prop: p === 'autohome' ? 'ah_spec_id' : p === 'dongchedi' ? 'dcd_car_id' : 'yc_car_id', label: '平台ID', width: 100 },
+                ];
+            } else if (t === 'dealer') {
+                return [
+                    { prop: 'name', label: '经销商名称', width: 240 },
+                    { prop: 'province', label: '省份', width: 70 },
+                    { prop: 'city', label: '城市', width: 70 },
+                    { prop: 'dealer_type', label: '类型', width: 70 },
+                    { prop: p === 'autohome' ? 'ah_dealer_id' : p === 'dongchedi' ? 'dcd_dealer_id' : 'yc_dealer_id', label: '平台ID', width: 100 },
+                ];
+            } else {
+                if (p === 'autohome') return [
+                    { prop: 'crawl_date', label: '日期', width: 100 },
+                    { prop: 'ah_spec_id', label: '车型ID', width: 90 },
+                    { prop: 'ah_dealer_id', label: '经销商ID', width: 90 },
+                    { prop: 'dealer_price', label: '报价(万)', width: 90 },
+                    { prop: 'guide_price', label: '指导价(万)', width: 90 },
+                ];
+                if (p === 'dongchedi') return [
+                    { prop: 'crawl_date', label: '日期', width: 100 },
+                    { prop: 'dcd_car_id', label: '车型ID', width: 90 },
+                    { prop: 'dcd_dealer_id', label: '经销商ID', width: 90 },
+                    { prop: 'city_name', label: '城市', width: 70 },
+                    { prop: 'price', label: '报价(万)', width: 90 },
+                    { prop: 'discount', label: '优惠(万)', width: 80 },
+                ];
+                return [
+                    { prop: 'crawl_date', label: '日期', width: 100 },
+                    { prop: 'yc_car_id', label: '车型ID', width: 90 },
+                    { prop: 'yc_dealer_id', label: '经销商ID', width: 90 },
+                    { prop: 'yc_city_id', label: '城市ID', width: 70 },
+                    { prop: 'price', label: '报价(万)', width: 90 },
+                ];
+            }
+        });
 
-    async function refresh() {
-      const [o, p, h, f] = await Promise.all([
-        api('/api/stats/overview'),
-        api('/api/stats/province'),
-        api('/api/crawl/history'),
-        api('/api/filters'),
-      ]);
-      overview.value = o;
-      provinceStats.value = p;
-      taskHistory.value = h;
-      filters.value = f;
-      loadPrices();
-      loadSeries();
+        function openOriginDetail(platform) {
+            originDetail.platform = platform;
+            originDetail.tab = 'spec';
+            originDetail.page = 1;
+            originDetailVisible.value = true;
+            loadOriginDetail(1);
+        }
+
+        function switchOriginPlatform(platform) {
+            originDetail.platform = platform;
+            originDetail.page = 1;
+            loadOriginDetail(1);
+        }
+
+        function switchOriginTab(tab) {
+            originDetail.tab = tab;
+            originDetail.page = 1;
+            loadOriginDetail(1);
+        }
+
+        async function loadOriginDetail(page) {
+            originDetail.page = page;
+            originDetail.loading = true;
+            try {
+                const params = new URLSearchParams({ platform: originDetail.platform, tab: originDetail.tab, page, size: 50 });
+                if (originStats.task_id) params.set('task_id', originStats.task_id);
+                const res = await fetch('/api/origin/detail?' + params).then(r => r.json());
+                originDetail.data = res.data || [];
+                originDetail.total = res.total || 0;
+            } catch (e) { originDetail.data = []; }
+            originDetail.loading = false;
+        }
+
+        const overviewCards = computed(() => [
+            { label: '经销商报价', value: overview.total_records },
+            { label: '监测车系', value: overview.total_series },
+            { label: '车型数', value: overview.total_specs },
+            { label: '经销商', value: overview.total_dealers },
+            { label: '匹配率', value: overview.match_rate + '%' },
+            { label: '覆盖城市', value: overview.total_cities },
+        ]);
+
+        const sourceTableData = computed(() => {
+            const map = overview.source_stats || {};
+            const nameMap = { autohome: '汽车之家', dongchedi: '懂车帝', yiche: '易车网' };
+            const tagTypes = { autohome: 'success', dongchedi: 'warning', yiche: 'danger' };
+            const barColors = { autohome: '#48bb78', dongchedi: '#ed8936', yiche: '#e53e3e' };
+            const result = Object.entries(map).map(([k, v]) => ({
+                source: nameMap[k] || k, count: v,
+                tagType: tagTypes[k] || 'info', barColor: barColors[k] || '#909399',
+            }));
+            if (overview.ref_count) result.push({ source: '参考价', count: overview.ref_count, tagType: 'info', barColor: '#909399' });
+            return result;
+        });
+
+        const sourceMaxCount = computed(() => Math.max(...sourceTableData.value.map(r => r.count), 1));
+
+        // ========== 风险分析 ==========
+        const riskAnalysis = reactive({ summary: null, risks: [] });
+        const riskDetailVisible = ref(false);
+        const riskDetailData = reactive({ title: '', desc: '', level: '', items: [], type: '' });
+        const riskIcons = { price_anomaly: '\u26A0\uFE0F', platform_gap: '\uD83D\uDD00', coverage_gap: '\uD83D\uDDFA\uFE0F', discount_anomaly: '\uD83D\uDCB0', match_rate: '\uD83D\uDD17' };
+
+        const riskDetailCols = computed(() => {
+            const colMap = {
+                price_anomaly: [
+                    { prop: 'series', label: '车系', width: 70 },
+                    { prop: 'dealer', label: '经销商', width: 180 },
+                    { prop: 'yesterday', label: '昨日价', width: 80 },
+                    { prop: 'today', label: '今日价', width: 80 },
+                    { prop: 'change_pct', label: '变化%', width: 70 },
+                ],
+                platform_gap: [
+                    { prop: 'series', label: '车系', width: 70 },
+                    { prop: 'city', label: '城市', width: 70 },
+                    { prop: 'gap_pct', label: '价差%', width: 70 },
+                ],
+                coverage_gap: [
+                    { prop: 'series', label: '车系', width: 70 },
+                    { prop: 'source', label: '平台', width: 80 },
+                    { prop: 'covered_cities', label: '覆盖城市', width: 80 },
+                    { prop: 'total_cities', label: '总城市', width: 70 },
+                    { prop: 'coverage_pct', label: '覆盖率%', width: 70 },
+                ],
+                discount_anomaly: [
+                    { prop: 'series', label: '车系', width: 60 },
+                    { prop: 'dealer', label: '经销商', width: 160 },
+                    { prop: 'city', label: '城市', width: 60 },
+                    { prop: 'dealer_price', label: '报价', width: 70 },
+                    { prop: 'guide_price', label: '指导价', width: 70 },
+                    { prop: 'disc_pct', label: '优惠%', width: 60 },
+                    { prop: 'source', label: '来源', width: 60 },
+                ],
+                match_rate: [
+                    { prop: 'city', label: '城市', width: 80 },
+                    { prop: 'count', label: '未匹配数', width: 80 },
+                ],
+            };
+            return colMap[riskDetailData.type] || [];
+        });
+
+        function showRiskDetail(risk) {
+            Object.assign(riskDetailData, risk);
+            riskDetailVisible.value = true;
+        }
+
+        async function loadRiskAnalysis() {
+            try {
+                const res = await fetch('/api/stats/risk-analysis').then(r => r.json());
+                riskAnalysis.summary = res.summary;
+                riskAnalysis.risks = res.risks || [];
+            } catch (e) {}
+        }
+
+        const anomaly = reactive({ has_anomaly: false, details: [] });
+
+        async function loadOverview() {
+            overviewLoading.value = true;
+            try {
+                const [r1, r2, r3, r4] = await Promise.all([
+                    fetch('/api/stats/overview').then(r => r.json()),
+                    fetch('/api/stats/province').then(r => r.json()),
+                    fetch('/api/crawl/anomaly').then(r => r.json()).catch(() => ({ has_anomaly: false, details: [] })),
+                    fetch('/api/origin/stats').then(r => r.json()).catch(() => null),
+                ]);
+                Object.assign(overview, r1);
+                provinceStats.value = r2;
+                Object.assign(anomaly, r3);
+                if (r4) Object.assign(originStats, r4);
+            } catch (e) {}
+            overviewLoading.value = false;
+            // 风险分析延后加载，不阻塞首屏
+            loadRiskAnalysis();
+        }
+
+        // ========== 车系 ==========
+        const seriesList = ref([]);
+        const showAddSeries = ref(false);
+        const newSeries = reactive({
+            name: '', brand: '', brand_type: 'competitor',
+            saving: false, searching: false, searched: false,
+            autohome_id: null, dongchedi_id: null, yiche_slug: '',
+        });
+
+        function resetNewSeries() {
+            Object.assign(newSeries, {
+                name: '', brand: '', brand_type: 'competitor',
+                saving: false, searching: false, searched: false,
+                autohome_id: null, dongchedi_id: null, yiche_slug: '',
+            });
+        }
+
+        async function searchSeriesIds() {
+            if (!newSeries.name.trim()) {
+                ElementPlus.ElMessage.warning('请先填写车系名称');
+                return;
+            }
+            newSeries.searching = true;
+            try {
+                const res = await fetch(`/api/series/search-ids?name=${encodeURIComponent(newSeries.name.trim())}`).then(r => r.json());
+                if (res.error) {
+                    ElementPlus.ElMessage.error('检索失败: ' + res.error);
+                    return;
+                }
+                newSeries.autohome_id = res.autohome_id || null;
+                newSeries.dongchedi_id = res.dongchedi_id || null;
+                newSeries.yiche_slug = res.yiche_slug || '';
+                newSeries.searched = true;
+                const found = [res.autohome_id && '汽车之家', res.dongchedi_id && '懂车帝', res.yiche_slug && '易车'].filter(Boolean);
+                if (found.length) {
+                    ElementPlus.ElMessage.success(`检索完成，已找到: ${found.join('、')}`);
+                } else {
+                    ElementPlus.ElMessage.warning('三平台均未找到匹配车系，可手动填写ID后保存');
+                }
+            } catch (e) {
+                ElementPlus.ElMessage.error('检索失败: ' + e.message);
+            } finally {
+                newSeries.searching = false;
+            }
+        }
+
+        async function loadSeries() {
+            const url = specTab.brandFilter ? `/api/series?brand_type=${specTab.brandFilter}` : '/api/series';
+            seriesList.value = await fetch(url).then(r => r.json());
+        }
+
+        async function addSeries() {
+            if (!newSeries.name || !newSeries.brand) {
+                ElementPlus.ElMessage.warning('请填写车系名称和品牌');
+                return;
+            }
+            newSeries.saving = true;
+            try {
+                const params = new URLSearchParams({
+                    name: newSeries.name, brand: newSeries.brand, brand_type: newSeries.brand_type,
+                    skip_discovery: 'true',
+                });
+                if (newSeries.autohome_id) params.set('autohome_id', newSeries.autohome_id);
+                if (newSeries.dongchedi_id) params.set('dongchedi_id', newSeries.dongchedi_id);
+                if (newSeries.yiche_slug) params.set('yiche_slug', newSeries.yiche_slug);
+                const res = await fetch('/api/series?' + params, { method: 'POST' });
+                const data = await res.json();
+                if (data.error) {
+                    ElementPlus.ElMessage.error(data.error);
+                    return;
+                }
+                const discovered = data.discovered || {};
+                const platforms = [
+                    discovered.autohome_id ? '汽车之家' : null,
+                    discovered.dongchedi_id ? '懂车帝' : null,
+                    discovered.yiche_slug ? '易车' : null,
+                ].filter(Boolean);
+                if (platforms.length) {
+                    ElementPlus.ElMessage.success(`已添加「${newSeries.name}」，已关联: ${platforms.join('、')}`);
+                } else {
+                    ElementPlus.ElMessage.success(`已添加「${newSeries.name}」`);
+                }
+                showAddSeries.value = false;
+                resetNewSeries();
+                loadSeries();
+            } catch (e) {
+                ElementPlus.ElMessage.error('添加失败: ' + e.message);
+            } finally {
+                newSeries.saving = false;
+            }
+        }
+
+        async function updateSeriesField(field, value) {
+            if (!specTab.selectedId) return;
+            const params = new URLSearchParams();
+            params.set(field, value);
+            await fetch(`/api/series/${specTab.selectedId}?${params}`, { method: 'PUT' });
+            if (field === 'is_active') loadSeries();
+        }
+
+        async function deleteSeries(seriesId) {
+            await fetch(`/api/series/${seriesId}`, { method: 'DELETE' });
+            specTab.selectedId = null;
+            specTab.selectedName = '';
+            specTab.editSeries = {};
+            specTab.specs = [];
+            loadSeries();
+            ElementPlus.ElMessage.success('已删除');
+        }
+
+        // ========== 车系车型 Tab ==========
+        const specTab = reactive({
+            brandFilter: '',
+            selectedId: null,
+            selectedName: '',
+            editSeries: {},
+            specs: [],
+        });
+
+        function selectSeries(s) {
+            specTab.selectedId = s.id;
+            specTab.selectedName = s.name;
+            specTab.editSeries = { ...s };
+            loadSpecs(s.id);
+        }
+
+        async function loadSpecs(seriesId) {
+            specTab.specs = await fetch(`/api/specs?series_id=${seriesId}`).then(r => r.json());
+        }
+
+        async function updateSpec(specId, field, value) {
+            const params = new URLSearchParams();
+            params.set(field, value);
+            await fetch(`/api/specs/${specId}?${params}`, { method: 'PUT' });
+        }
+
+        // ========== 采集管理 ==========
+        const crawl = reactive({
+            seriesName: '',
+            scope: 'all',
+            sources: ['autohome', 'dongchedi', 'yiche'],
+            loading: false,
+            currentTask: null,
+            pollTimer: null,
+        });
+        const crawlHistory = ref([]);
+
+        function onScopeChange(val) {
+            if (val === 'all') crawl.seriesName = '';
+        }
+
+        async function startCrawl() {
+            if (crawl.scope !== 'all' && !crawl.seriesName) {
+                ElementPlus.ElMessage.warning('请先选择车系');
+                return;
+            }
+            if (!crawl.sources.length) {
+                ElementPlus.ElMessage.warning('请至少选择一个数据源');
+                return;
+            }
+            crawl.loading = true;
+            const params = new URLSearchParams({
+                series_name: crawl.seriesName || '全量',
+                sources: crawl.sources.join(','),
+                scope: crawl.scope,
+            });
+            try {
+                const res = await fetch('/api/crawl/start?' + params, { method: 'POST' }).then(r => r.json());
+                if (res.task_id) {
+                    startPolling(res.task_id);
+                    ElementPlus.ElMessage.success('采集任务已启动');
+                }
+            } catch (e) {
+                ElementPlus.ElMessage.error('启动失败');
+            }
+            crawl.loading = false;
+        }
+
+        function startPolling(taskId) {
+            if (crawl.pollTimer) clearInterval(crawl.pollTimer);
+            crawl.pollTimer = setInterval(async () => {
+                const task = await fetch(`/api/crawl/status/${taskId}`).then(r => r.json());
+                crawl.currentTask = task;
+                if (task.status === 'done' || task.status === 'error') {
+                    clearInterval(crawl.pollTimer);
+                    crawl.pollTimer = null;
+                    loadCrawlHistory();
+                    if (task.status === 'done') {
+                        ElementPlus.ElMessage.success('采集完成');
+                        loadOverview();
+                    }
+                }
+            }, 2000);
+        }
+
+        async function loadCrawlHistory() {
+            crawlHistory.value = await fetch('/api/crawl/history').then(r => r.json());
+            const latest = crawlHistory.value[0];
+            if (latest && latest.status === 'running' && !crawl.pollTimer) {
+                startPolling(latest.id);
+            }
+        }
+
+        function statusTagType(status) {
+            return { pending: 'info', running: '', done: 'success', error: 'danger' }[status] || 'info';
+        }
+
+        const phaseLabels = { specs: '车型', dealers: '经销商', prices: '报价', match: '匹配' };
+
+        function scraperKey(name) {
+            const k = name.replace('Scraper','').toLowerCase();
+            return {autohome:'autohome', dongchedi:'dongchedi', yiche:'yiche'}[k] || k;
+        }
+        function scraperLabel(name) {
+            const k = scraperKey(name);
+            return {autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'}[k] || name;
+        }
+        function scraperTagType(name) {
+            return {autohome:'success',dongchedi:'warning',yiche:'danger'}[scraperKey(name)] || 'info';
+        }
+        function scraperColor(name) {
+            return {autohome:'var(--green)',dongchedi:'var(--orange)',yiche:'var(--red)'}[scraperKey(name)] || 'var(--text-muted)';
+        }
+
+        // ========== 定时任务 ==========
+        const schedule = reactive({ enabled: true, cron_hour: 7, cron_minute: 0, next_run: null, last_trigger: null });
+        const scheduleTimeStr = ref('07:00');
+
+        async function loadSchedule() {
+            try {
+                const res = await fetch('/api/schedule/status').then(r => r.json());
+                Object.assign(schedule, res);
+                scheduleTimeStr.value = String(res.cron_hour).padStart(2,'0') + ':' + String(res.cron_minute).padStart(2,'0');
+            } catch (e) {}
+        }
+
+        async function toggleSchedule(val) {
+            await fetch('/api/schedule/toggle?enabled=' + val, { method: 'POST' });
+            loadSchedule();
+        }
+
+        async function updateScheduleTime(val) {
+            if (!val) return;
+            const [h, m] = val.split(':').map(Number);
+            await fetch(`/api/schedule/update?hour=${h}&minute=${m}`, { method: 'POST' });
+            loadSchedule();
+        }
+
+        // ========== 经销商管理 ==========
+        const dealerFilter = reactive({ search: '', cityPath: [], match_status: '', platform: '' });
+        const dealers = reactive({ data: [], total: 0, page: 1, size: 20, loading: false });
+        const dealerStats = reactive({ total: 0, unmatched: 0, auto_matched: 0, manual_matched: 0, has_autohome: 0, has_dongchedi: 0, has_yiche: 0 });
+
+        async function loadDealerStats() {
+            try {
+                const res = await fetch('/api/dealers/stats').then(r => r.json());
+                Object.assign(dealerStats, res);
+            } catch (e) {}
+        }
+
+        async function loadDealers() {
+            dealers.loading = true;
+            const params = new URLSearchParams({ page: dealers.page, size: dealers.size });
+            if (dealerFilter.search) params.set('search', dealerFilter.search);
+            if (dealerFilter.cityPath.length === 2) params.set('city', dealerFilter.cityPath[1]);
+            else if (dealerFilter.cityPath.length === 1) params.set('province', dealerFilter.cityPath[0]);
+            if (dealerFilter.match_status) params.set('match_status', dealerFilter.match_status);
+            if (dealerFilter.platform) params.set('platform', dealerFilter.platform);
+            const res = await fetch('/api/dealers?' + params).then(r => r.json());
+            dealers.data = res.data || [];
+            dealers.total = res.total || 0;
+            dealers.loading = false;
+        }
+
+        async function unmatchDealer(id) {
+            await fetch(`/api/dealers/unmatch/${id}`, { method: 'POST' });
+            loadDealers();
+        }
+
+        // ========== 待审核经销商 ==========
+        const pendingDealers = reactive({ data: [], total: 0 });
+        const pendingFilter = reactive({ platform: '', city: '', page: 1 });
+        const showCreateDialog = ref(false);
+        const showBindDialog = ref(false);
+        const createForm = reactive({ name: '', province: '', city: '', dealer_type: '4S店', platform: '', platform_dealer_id: '' });
+        const bindTarget = reactive({ platform: '', platform_dealer_id: '', name: '' });
+        const bindSearchKey = ref('');
+        const bindCandidates = ref([]);
+
+        async function loadPendingDealers() {
+            const params = new URLSearchParams({ page: pendingFilter.page, page_size: 50 });
+            if (pendingFilter.platform) params.set('platform', pendingFilter.platform);
+            if (pendingFilter.city) params.set('city', pendingFilter.city);
+            const res = await fetch('/api/dealers/pending?' + params).then(r => r.json());
+            pendingDealers.data = res.items || [];
+            pendingDealers.total = res.total || 0;
+        }
+
+        function openCreateDialog(row) {
+            Object.assign(createForm, {
+                name: row.name, province: row.province, city: row.city,
+                dealer_type: '4S店', platform: row.platform, platform_dealer_id: row.platform_dealer_id,
+            });
+            showCreateDialog.value = true;
+        }
+
+        async function doCreateAndBind() {
+            await fetch('/api/dealers/create-and-bind', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: createForm.name, province: createForm.province, city: createForm.city,
+                    dealer_type: createForm.dealer_type, platform: createForm.platform,
+                    platform_dealer_id: createForm.platform_dealer_id,
+                })
+            });
+            showCreateDialog.value = false;
+            loadPendingDealers();
+            loadDealers();
+            loadDealerStats();
+        }
+
+        function openBindDialog(row) {
+            Object.assign(bindTarget, { platform: row.platform, platform_dealer_id: row.platform_dealer_id, name: row.name });
+            bindSearchKey.value = '';
+            bindCandidates.value = [];
+            showBindDialog.value = true;
+            // 默认搜同城市的经销商
+            if (row.city) {
+                bindSearchKey.value = row.city;
+                searchBindCandidates();
+            }
+        }
+
+        async function searchBindCandidates() {
+            if (!bindSearchKey.value) return;
+            const params = new URLSearchParams({ search: bindSearchKey.value, size: 50 });
+            const res = await fetch('/api/dealers?' + params).then(r => r.json());
+            bindCandidates.value = res.data || [];
+        }
+
+        async function doBindToExisting(dealerId) {
+            await fetch('/api/dealers/bind', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    dealer_id: dealerId, platform: bindTarget.platform,
+                    platform_dealer_id: bindTarget.platform_dealer_id, platform_name: bindTarget.name,
+                })
+            });
+            showBindDialog.value = false;
+            loadPendingDealers();
+            loadDealers();
+            loadDealerStats();
+        }
+
+        // ========== 数据核对 ==========
+        const verifyTab = ref('matrix');
+        const matrixDate = ref('');
+        const matrixData = reactive({ date: null, matrix: [] });
+        const drillVisible = ref(false);
+        const drillTitle = ref('');
+        const drillData = reactive({ total: 0, distinct_dealers: 0, avg_price: null, data: [] });
+        const drillPage = ref(1);
+        const drillSize = 50;
+        let _drillSeriesId = null, _drillSource = null, _drillDate = null;
+
+        const matrixTotals = computed(() => {
+            const totals = {};
+            for (const platform of ['autohome', 'dongchedi', 'yiche']) {
+                let dc = 0, pc = 0, priceSum = 0, priceCount = 0;
+                for (const row of matrixData.matrix) {
+                    const p = row.platforms[platform];
+                    if (p) {
+                        dc += p.dealer_count;
+                        pc += p.price_count;
+                        priceSum += p.avg_price * p.price_count;
+                        priceCount += p.price_count;
+                    }
+                }
+                totals[platform] = {
+                    dealer_count: dc,
+                    price_count: pc,
+                    avg_price: priceCount > 0 ? (priceSum / priceCount).toFixed(2) : '-',
+                };
+            }
+            return totals;
+        });
+
+        async function loadMatrix() {
+            const params = matrixDate.value ? `?crawl_date=${matrixDate.value}` : '';
+            const res = await fetch('/api/stats/matrix' + params).then(r => r.json());
+            matrixData.date = res.date;
+            matrixData.matrix = res.matrix || [];
+            if (res.date && !matrixDate.value) matrixDate.value = res.date;
+        }
+
+        async function drillDown(row, platform) {
+            const platformNames = { autohome: '汽车之家', dongchedi: '懂车帝', yiche: '易车网' };
+            drillTitle.value = `${row.series_name} - ${platformNames[platform]} 报价明细`;
+            drillPage.value = 1;
+            _drillSeriesId = row.series_id;
+            _drillSource = platform;
+            _drillDate = matrixDate.value || '';
+            drillVisible.value = true;
+            await loadDrillPage(1);
+        }
+
+        async function loadDrillPage(page) {
+            drillPage.value = page;
+            const params = new URLSearchParams({
+                series_id: _drillSeriesId,
+                source: _drillSource,
+                crawl_date: _drillDate,
+                page: page,
+                size: drillSize,
+            });
+            const res = await fetch('/api/stats/matrix/drill?' + params).then(r => r.json());
+            drillData.total = res.total || 0;
+            drillData.distinct_dealers = res.distinct_dealers || 0;
+            drillData.avg_price = res.avg_price || null;
+            drillData.data = res.data || [];
+        }
+
+        // ========== 报价明细 ==========
+        const priceFilter = reactive({ series_name: '', cityPath: [], source: '', crawl_date: '', price_level: '', dealer_search: '' });
+        const prices = reactive({ data: [], total: 0, page: 1, size: 20, loading: false });
+        const filterSeries = ref([]);
+        const filterCityTree = ref([]);
+        const filterDates = ref([]);
+
+        async function loadFilters() {
+            const res = await fetch('/api/filters').then(r => r.json());
+            filterSeries.value = res.series || [];
+            filterCityTree.value = res.city_tree || [];
+            filterDates.value = res.dates || [];
+        }
+
+        async function loadPrices() {
+            prices.loading = true;
+            const params = new URLSearchParams({ page: prices.page, size: prices.size });
+            if (priceFilter.series_name) params.set('series_name', priceFilter.series_name);
+            if (priceFilter.cityPath.length === 2) params.set('city', priceFilter.cityPath[1]);
+            else if (priceFilter.cityPath.length === 1) params.set('province', priceFilter.cityPath[0]);
+            if (priceFilter.source) params.set('source', priceFilter.source);
+            if (priceFilter.crawl_date) params.set('crawl_date', priceFilter.crawl_date);
+            if (priceFilter.price_level) params.set('price_level', priceFilter.price_level);
+            if (priceFilter.dealer_search) params.set('dealer_search', priceFilter.dealer_search);
+            const res = await fetch('/api/prices?' + params).then(r => r.json());
+            prices.data = res.data || [];
+            prices.total = res.total || 0;
+            prices.loading = false;
+        }
+
+        // ========== Tab 切换 ==========
+        function onTabChange(tab) {
+            const name = tab.props.name;
+            if (name === 'overview') { loadOverview(); }
+            else if (name === 'crawl') { loadCrawlHistory(); loadSchedule(); loadSeries(); }
+            else if (name === 'specs') { loadSeries(); }
+            else if (name === 'dealers') { loadFilters(); loadDealers(); loadDealerStats(); loadPendingDealers(); }
+            else if (name === 'verify') { loadFilters(); loadMatrix(); }
+        }
+
+        // ========== 初始化 ==========
+        onMounted(() => {
+            // 首屏只加载概览数据（活跃Tab），其他Tab数据在切换时按需加载
+            loadOverview();
+            // 车系列表轻量级，预加载供采集管理下拉框使用
+            loadSeries();
+        });
+
+        onUnmounted(() => {
+            if (crawl.pollTimer) clearInterval(crawl.pollTimer);
+        });
+
+        return {
+            activeTab, overview, overviewLoading, overviewCards, sourceTableData, sourceMaxCount, provinceStats, anomaly, originStats,
+            riskAnalysis, riskDetailVisible, riskDetailData, riskDetailCols, riskIcons, showRiskDetail,
+            taskDetailVisible, taskDetail, openTaskDetail,
+            originDetailVisible, originDetail, originDetailCols, openOriginDetail, switchOriginPlatform, switchOriginTab, loadOriginDetail,
+            seriesList, showAddSeries, newSeries, loadSeries, addSeries, updateSeriesField, resetNewSeries, searchSeriesIds,
+            specTab, selectSeries, loadSpecs, updateSpec,
+            crawl, crawlHistory, startCrawl, onScopeChange, statusTagType, loadCrawlHistory,
+            phaseLabels, scraperKey, scraperLabel, scraperTagType, scraperColor,
+            schedule, scheduleTimeStr, toggleSchedule, updateScheduleTime,
+            dealerFilter, dealers, dealerStats, loadDealers, loadDealerStats, unmatchDealer, deleteSeries,
+            pendingDealers, pendingFilter, loadPendingDealers, showCreateDialog, createForm, openCreateDialog, doCreateAndBind, showBindDialog, bindTarget, bindSearchKey, bindCandidates, openBindDialog, searchBindCandidates, doBindToExisting,
+            verifyTab, matrixDate, matrixData, matrixTotals, loadMatrix, drillDown, drillVisible, drillTitle, drillData, drillPage, drillSize, loadDrillPage,
+            priceFilter, prices, loadPrices, filterSeries, filterCityTree, filterDates,
+            onTabChange,
+        };
     }
-
-    onMounted(refresh);
-
-    return {
-      activeTab, crawlInput, crawling, crawlSources, crawlScope,
-      currentTask, taskHistory, overview, provinceStats,
-      prices, filters, filter, seriesList, showAddSeries, newSeries,
-      maxProvinceCount, statusType, statusText, sourceLabel,
-      querySeries, handleSelect, startCrawl, quickCrawl, crawlAll,
-      loadPrices, loadSeries, addSeries, toggleSeries, deleteSeries,
-    };
-  }
 });
 app.use(ElementPlus);
 app.mount('#app');
