@@ -103,6 +103,19 @@ class Dealer(Base):
     )
 
 
+class DealerSkip(Base):
+    """经销商跳过标记（匹配工作台中标记为不需要关联的 origin 经销商）"""
+    __tablename__ = "dealer_skip"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    platform = Column(String(20), nullable=False, comment="autohome/dongchedi/yiche")
+    platform_dealer_id = Column(String(50), nullable=False, comment="平台经销商ID")
+    reason = Column(String(100), comment="跳过原因")
+    created_at = Column(DateTime, default=_cn_now)
+    __table_args__ = (
+        UniqueConstraint("platform", "platform_dealer_id", name="uk_skip_platform_dealer"),
+    )
+
+
 class DealerPrice(Base):
     """经销商报价明细表"""
     __tablename__ = "dealer_price"
@@ -143,6 +156,7 @@ class CrawlTask(Base):
                    comment="采集范围：single=单车系 / all=全量")
     phase = Column(String(20), default="all",
                    comment="采集阶段：all（采集+sync一起跑）")
+    task_type = Column(String(20), default="collect", comment="prepare=数据准备 collect=报价采集")
     status = Column(String(20), default="pending",
                     comment="任务状态：pending/running/done/error")
     total = Column(Integer, default=0, comment="本次采集到的记录条数")

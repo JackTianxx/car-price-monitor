@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from app.database import engine, Base
+import app.models  # noqa: F401 — 确保所有 ORM 模型注册到 Base.metadata（create_all 依赖）
 import sqlalchemy
 
 logging.basicConfig(
@@ -51,6 +52,8 @@ def _migrate_add_columns(eng):
         "ALTER TABLE origin_ah_price ADD COLUMN ah_city_id INT COMMENT '汽车之家 cityId' AFTER province_id",
         "ALTER TABLE city DROP COLUMN ah_city_name",
         "ALTER TABLE dealer ADD COLUMN updated_at DATETIME DEFAULT NULL",
+        # --- 2026-03-26: crawl_task 新增 task_type 字段 ---
+        "ALTER TABLE crawl_task ADD COLUMN task_type VARCHAR(20) DEFAULT 'collect' COMMENT 'prepare=数据准备 collect=报价采集'",
     ]
     with eng.connect() as conn:
         for sql in migrations:
