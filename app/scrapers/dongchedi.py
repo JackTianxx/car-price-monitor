@@ -1,27 +1,28 @@
 """
-懂车帝采集器
+懂车帝采集器（ETL 重构版）
 
 spec 采集：car_list（tab_list[0]=online_all 过滤在售）
 price 采集：car_dealer_list（car × city 全量并发）
-双写：raw_dongchedi_spec / raw_dongchedi_price + car_spec / dealer / dealer_price
+写入目标：dcd_car_spec / dcd_dealer / dcd_price（Platform Layer）
 """
 import json
 import re
 import asyncio
 import random
 import logging
+import time as _time
 import urllib.parse
 import httpx
 
-from app.models import CarSeries, CarSpec, MonitorCity
+from app.models import CarSeries, DcdCarSpec, City
 from app.scrapers.base import (
-    safe_request, get_breaker, DONGCHEDI_HEADERS, DONGCHEDI_AID,
-    CITY_PROVINCE_MAP, _cn_today,
+    safe_request, get_breaker, DONGCHEDI_HEADERS, DONGCHEDI_AID, _cn_today,
 )
 from app.scrapers.db_ops import (
-    upsert_spec, deactivate_missing_specs, ensure_dealer,
-    upsert_dealer_price, write_raw_dongchedi_spec,
-    write_raw_dongchedi_price, write_fetch_log,
+    upsert_dcd_spec, deactivate_dcd_missing,
+    upsert_dcd_dealer, upsert_dcd_price,
+    log_api_call,
+    parse_city_from_address,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,11 @@ class DongchediScraper:
         if "prices" in phases:
             db = self.db_factory()
             try:
-                cities = db.query(MonitorCity).filter(MonitorCity.is_active == True).all()
+                cities = db.query(City).filter(
+                    City.is_active == True,
+                    City.dcd_city_name.isnot(None),
+                    City.dcd_city_name != "",
+                ).all()
             finally:
                 db.close()
             for series in series_list:
@@ -58,26 +63,39 @@ class DongchediScraper:
 
     async def fetch_specs(self, series: CarSeries) -> int:
         db = self.db_factory()
+        start = _time.monotonic()
         try:
-            cars = await self._api_get_cars(series.dongchedi_id)
+            cars, url, resp_text = await self._api_get_cars(series.dongchedi_id)
+            duration = int((_time.monotonic() - start) * 1000)
+
             if cars is None:
-                write_fetch_log(db, self.task_id, "dongchedi", series.id,
-                                f"series={series.dongchedi_id}", "error", "spec API 失败")
-                db.commit()
-                return 0
-            count = 0
-            for car in cars:
-                write_raw_dongchedi_spec(db, self.task_id, series.id, car)
-                count += upsert_spec(
-                    db, series.id, car["car_name"], car.get("guide_price"),
-                    dongchedi_car_id=car["car_id"],
-                    platform="dongchedi",
+                log_api_call(
+                    self.db_factory, self.task_id, "dongchedi", series.id,
+                    "specs", url=url or "", success=False,
+                    error_type="timeout", error_msg="spec API 失败",
+                    response_body=resp_text,
+                    duration_ms=duration,
                 )
+                return 0
+
+            log_api_call(
+                self.db_factory, self.task_id, "dongchedi", series.id,
+                "specs", url=url or "", success=True, http_status=200,
+                response_body=resp_text,
+                duration_ms=duration,
+            )
+
+            for car in cars:
+                upsert_dcd_spec(db, series.id, self.task_id,
+                                car["car_id"], car["car_name"], car.get("guide_price"))
             db.commit()
+
             active_ids = [c["car_id"] for c in cars if c.get("car_id")]
-            deactivate_missing_specs(db, series.id, "dongchedi", active_ids)
-            logger.info(f"[DCD specs] {series.name}: {len(cars)} 款，新增 {count}")
-            return count
+            deactivate_dcd_missing(db, series.id, active_ids)
+            db.commit()
+
+            logger.info(f"[DCD specs] {series.name}: {len(cars)} 款")
+            return len(cars)
         except Exception as e:
             db.rollback()
             logger.error(f"[DCD fetch_specs] {series.name}: {e}")
@@ -86,7 +104,7 @@ class DongchediScraper:
         finally:
             db.close()
 
-    async def _api_get_cars(self, series_id: int) -> list[dict] | None:
+    async def _api_get_cars(self, series_id: int) -> tuple[list[dict] | None, str, str]:
         url = (
             f"https://www.dongchedi.com/motor/pc/car/series/car_list"
             f"?aid={DONGCHEDI_AID}&app_name=auto_web_pc&series_id={series_id}"
@@ -96,11 +114,13 @@ class DongchediScraper:
             resp = await safe_request(client, url, DONGCHEDI_HEADERS,
                                       timeout=10, platform="dongchedi")
         if resp is None:
-            return None
+            return None, url, ""
+        resp_text = resp.text
         try:
             data = resp.json()
             result = []
             tab_list = data.get("data", {}).get("tab_list", [])
+            current_year = ""
             for tab in tab_list[:1]:
                 for group in tab.get("data", []):
                     info = group.get("info", {})
@@ -108,30 +128,39 @@ class DongchediScraper:
                         continue
                     car_id = info.get("car_id")
                     car_name = info.get("name", "")
+
+                    if not car_id:
+                        # 分组头（type=1137）或分隔符，尝试提取年款
+                        year_match = re.match(r'(\d{4}款)', car_name)
+                        if year_match:
+                            current_year = year_match.group(1)
+                        continue
+
+                    # 有 car_id 的具体车型，拼接年款前缀
+                    spec_name = f"{current_year} {car_name}" if current_year else car_name
+
                     guide_price_str = info.get("price", "")
                     guide_price = None
                     m = re.search(r'([\d.]+)', guide_price_str)
                     if m:
                         guide_price = float(m.group(1))
-                    if car_id:
-                        result.append({
-                            "car_id": car_id,
-                            "car_name": car_name,
-                            "guide_price": guide_price,
-                        })
-            return result
+                    result.append({
+                        "car_id": car_id,
+                        "car_name": spec_name,
+                        "guide_price": guide_price,
+                    })
+            return result, url, resp_text
         except Exception:
-            return []
+            return [], url, resp_text
 
     # ---------- Price 采集 ----------
 
     async def fetch_prices(self, series: CarSeries, cities: list) -> int:
         db = self.db_factory()
         try:
-            car_specs = db.query(CarSpec).filter(
-                CarSpec.series_id == series.id,
-                CarSpec.dongchedi_car_id.isnot(None),
-                CarSpec.dcd_is_active == True,
+            car_specs = db.query(DcdCarSpec).filter(
+                DcdCarSpec.series_id == series.id,
+                DcdCarSpec.is_active == True,
             ).all()
         finally:
             db.close()
@@ -149,45 +178,52 @@ class DongchediScraper:
         logger.info(f"[DCD prices] {series.name}: {total} 条报价")
         return total
 
-    async def _fetch_one(self, series: CarSeries, spec: CarSpec, city: MonitorCity) -> int:
+    async def _fetch_one(self, series: CarSeries, spec: DcdCarSpec, city: City) -> int:
         async with self.sem:
             if self.breaker.is_open:
                 self.breaker.record_skip()
                 return 0
-            city_name = city.dongchedi_name or city.name
+            city_name = city.dcd_city_name or city.name
             db = self.db_factory()
+            start = _time.monotonic()
             try:
-                items = await self._api_get_prices(spec.dongchedi_car_id, city_name)
-                req_key = f"car={spec.dongchedi_car_id}&city={city_name}"
+                items, url, resp_text = await self._api_get_prices(spec.dcd_car_id, city_name)
+                duration = int((_time.monotonic() - start) * 1000)
 
                 if items is None:
                     self.breaker.record_failure()
-                    write_fetch_log(db, self.task_id, "dongchedi", series.id,
-                                    req_key, "error")
-                    db.commit()
+                    log_api_call(
+                        self.db_factory, self.task_id, "dongchedi", series.id,
+                        "prices", url=url or "",
+                        request_params=json.dumps({"car_id": spec.dcd_car_id, "city": city_name}),
+                        success=False, error_type="timeout",
+                        error_msg="价格API请求失败",
+                        response_body=resp_text,
+                        duration_ms=duration,
+                    )
                     return 0
                 if not items:
-                    db.commit()
+                    log_api_call(
+                        self.db_factory, self.task_id, "dongchedi", series.id,
+                        "prices", url=url or "",
+                        request_params=json.dumps({"car_id": spec.dcd_car_id, "city": city_name}),
+                        success=True, http_status=200,
+                        error_type="empty_data",
+                        response_body=resp_text,
+                        duration_ms=duration,
+                    )
                     return 0
 
-                self.breaker.record_success()
+                log_api_call(
+                    self.db_factory, self.task_id, "dongchedi", series.id,
+                    "prices", url=url or "",
+                    request_params=json.dumps({"car_id": spec.dcd_car_id, "city": city_name}),
+                    success=True, http_status=200,
+                    response_body=resp_text,
+                    duration_ms=duration,
+                )
+
                 today = _cn_today()
-
-                # 第一步：raw 写入
-                for item in items:
-                    price_match = re.search(r'([\d.]+)', item.get("dealer_price", ""))
-                    if not price_match:
-                        continue
-                    price_val = float(price_match.group(1))
-                    discount_match = re.search(r'([\d.]+)', item.get("discount_amt", ""))
-                    disc = float(discount_match.group(1)) if discount_match else None
-                    write_raw_dongchedi_price(
-                        db, self.task_id, series.id,
-                        spec.dongchedi_car_id, city_name, item, price_val, disc,
-                    )
-                db.commit()
-
-                # 第二步：业务写入
                 count = 0
                 for item in items:
                     price_match = re.search(r'([\d.]+)', item.get("dealer_price", ""))
@@ -196,52 +232,87 @@ class DongchediScraper:
                     price_val = float(price_match.group(1))
                     discount_match = re.search(r'([\d.]+)', item.get("discount_amt", ""))
                     disc = float(discount_match.group(1)) if discount_match else None
-                    guide = round(price_val + disc, 2) if disc else None
+
                     dcd_dealer_id = str(item.get("dealer_id") or item.get("dealer_id_v2", ""))
-                    province = CITY_PROVINCE_MAP.get(city_name, city.province)
-                    dealer = ensure_dealer(
-                        db, item.get("dealer_name", ""), province, city_name,
-                        item.get("dealer_type_name", "4S店"),
-                        dongchedi_dealer_id=dcd_dealer_id,
-                        dongchedi_name=item.get("dealer_name", ""),
-                    )
-                    if not dealer:
+                    if not dcd_dealer_id:
                         continue
-                    count += upsert_dealer_price(
-                        db, today, dealer.id, series.id, spec.id,
-                        "dongchedi", price_val, guide, disc, "dealer",
-                        json.dumps(item, ensure_ascii=False)[:2000],
+
+                    # 从 address 解析真实城市，回退到查询城市
+                    address = item.get("address", "")
+                    real_city = parse_city_from_address(address) or city_name
+                    real_province = city.province  # 省份暂用查询城市的省
+
+                    upsert_dcd_dealer(
+                        db, self.task_id, dcd_dealer_id,
+                        item.get("dealer_name", ""),
+                        real_province, real_city,
+                        item.get("dealer_type_name", "4S店"),
+                        address=address,
                     )
+                    upsert_dcd_price(
+                        db, today, self.task_id, series.id,
+                        spec.dcd_car_id, dcd_dealer_id,
+                        city_name, price_val, disc,
+                    )
+                    count += 1
                 db.commit()
                 return count
             except Exception as e:
                 db.rollback()
-                logger.error(f"[DCD _fetch_one] {series.name} car={spec.dongchedi_car_id} {city_name}: {e}")
+                logger.error(f"[DCD _fetch_one] {series.name} car={spec.dcd_car_id} {city_name}: {e}")
                 self.breaker.record_failure()
                 return 0
             finally:
                 db.close()
 
-    async def _api_get_prices(self, car_id: int, city_name: str) -> list[dict] | None:
+    async def _api_get_prices(self, car_id: int, city_name: str) -> tuple[list[dict] | None, str, str]:
+        """返回 (经销商报价列表, url, first_resp_text)。None=请求失败，[]=无数据"""
         encoded_city = urllib.parse.quote(city_name)
-        url = (
-            f"https://www.dongchedi.com/motor/pc/car/series/car_dealer_list"
-            f"?aid={DONGCHEDI_AID}&app_name=auto_web_pc&car_id={car_id}"
-            f"&city_name={encoded_city}&sort_type=3&recall_cisn=1"
-        )
+        dealers = []
+        page = 1
+        first_url = ""
+        first_resp_text = ""
         async with httpx.AsyncClient() as client:
-            resp = await safe_request(client, url, DONGCHEDI_HEADERS,
-                                      timeout=15, platform="dongchedi")
-        if resp is None:
-            return None
-        try:
-            data = resp.json()
-            raw_data = data.get("data", [])
-            if isinstance(raw_data, list):
-                return raw_data
-            elif isinstance(raw_data, dict):
-                dealer_list = raw_data.get("dealer_list", [])
-                return dealer_list if isinstance(dealer_list, list) else []
-            return []
-        except Exception:
-            return []
+            while True:
+                url = (
+                    f"https://www.dongchedi.com/motor/pc/car/series/car_dealer_list"
+                    f"?aid={DONGCHEDI_AID}&app_name=auto_web_pc&car_id={car_id}"
+                    f"&city_name={encoded_city}&sort_type=3&recall_cisn=1&page={page}&page_size=50"
+                )
+                if page == 1:
+                    first_url = url
+                resp = await safe_request(client, url, DONGCHEDI_HEADERS,
+                                          timeout=15, platform="dongchedi")
+                if resp is None:
+                    return (None if page == 1 else dealers), first_url, first_resp_text
+                if page == 1:
+                    first_resp_text = resp.text
+                try:
+                    data = resp.json()
+                    raw_data = data.get("data", [])
+                    if isinstance(raw_data, list):
+                        page_items = raw_data
+                    elif isinstance(raw_data, dict):
+                        page_items = raw_data.get("dealer_list", [])
+                        if not isinstance(page_items, list):
+                            page_items = []
+                    else:
+                        break
+                    if not page_items:
+                        break
+                    for d in page_items:
+                        dealers.append({
+                            "dealer_id": d.get("dealer_id") or d.get("dealer_id_v2", ""),
+                            "dealer_name": d.get("dealer_name", ""),
+                            "dealer_price": d.get("dealer_price", ""),
+                            "discount_amt": d.get("discount_amt", ""),
+                            "dealer_type_name": "4S店",
+                            "address": d.get("address", ""),
+                        })
+                    if len(page_items) < 50:
+                        break
+                    page += 1
+                    await asyncio.sleep(random.uniform(0.1, 0.2))
+                except Exception:
+                    break
+        return dealers, first_url, first_resp_text

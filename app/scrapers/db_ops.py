@@ -1,33 +1,34 @@
 """
-采集 DB 操作层
-- upsert_spec: 写入/更新车型记录（含平台is_active字段）
-- ensure_dealer: 查找或新建经销商
-- upsert_dealer_price: 写入报价（INSERT ON DUPLICATE KEY UPDATE）
-- write_raw_*: raw 表写入（INSERT ON DUPLICATE KEY UPDATE）
-- write_fetch_log: 记录失败/空响应
-- extract_short_name / fuzzy_match_dealer: 经销商匹配工具
+采集 DB 操作层（ETL 重构版）
+- 平台表 upsert：upsert_ah_spec / upsert_ah_dealer / upsert_ah_price 等
+- log_api_call / flush_api_logs: API 调用日志（批量缓冲写入）
+- cleanup_origin_tables: 过期 origin 数据清理
+- extract_short_name / fuzzy_match_dealer: 经销商匹配工具（供 sync.py 使用）
 """
+import os
 import json
 import re
 import logging
-from datetime import date
+import threading
+import urllib.parse
+from datetime import date, timedelta
 from difflib import SequenceMatcher
 
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 
 from app.models import (
-    CarSpec, Dealer, DealerPrice,
-    RawAutohomeSpec, RawAutohomePrice,
-    RawDongchediSpec, RawDongchediPrice,
-    RawYicheSpec, RawYichePrice,
-    RawFetchLog,
+    AhCarSpec, AhDealer, AhPrice,
+    DcdCarSpec, DcdDealer, DcdPrice,
+    YcCarSpec, YcDealer, YcPrice,
+    ApiCallLog,
 )
-from app.scrapers.base import CITY_PROVINCE_MAP, _cn_now
+from app.scrapers.base import _cn_now
 
 logger = logging.getLogger(__name__)
 
-# ========== 经销商名称处理 ==========
+
+# ========== 经销商名称处理（供 sync.py 使用） ==========
 
 _BRAND_PATTERNS = [
     "东风日产", "东风本田", "广汽丰田", "一汽丰田", "上汽大众",
@@ -40,13 +41,44 @@ _SUFFIX_PATTERNS = [
 ]
 
 
+_city_names_cache: list[str] = []
+
+
+def _get_city_names() -> list[str]:
+    """惰性加载城市名列表，用于经销商名去城市前缀"""
+    if not _city_names_cache:
+        try:
+            from app.database import SessionLocal
+            from app.models import City
+            db = SessionLocal()
+            names = [c.name for c in db.query(City.name).all()]
+            db.close()
+            _city_names_cache.extend(names)
+        except Exception:
+            pass
+    return _city_names_cache
+
+
+def parse_city_from_address(address: str) -> str | None:
+    """从地址字符串中解析城市名（如 '福州市仓山区...' → '福州'）
+    返回不带"市"后缀的城市名，未匹配到返回 None
+    """
+    if not address:
+        return None
+    for city_name in _get_city_names():
+        # city 表中存的是 "福州"、"厦门" 等不带"市"的名称
+        if city_name in address or f"{city_name}市" in address:
+            return city_name
+    return None
+
+
 def extract_short_name(full_name: str) -> str:
     """从经销商全称中提取核心商号（用于模糊匹配）"""
     name = full_name.strip()
     for bp in _BRAND_PATTERNS:
         name = name.replace(bp, "")
-    for city in CITY_PROVINCE_MAP:
-        name = name.replace(city, "")
+    for city_name in _get_city_names():
+        name = name.replace(city_name, "")
     for sp in _SUFFIX_PATTERNS:
         name = name.replace(sp, "")
     return name.strip()
@@ -54,20 +86,26 @@ def extract_short_name(full_name: str) -> str:
 
 def fuzzy_match_dealer(
     new_name: str, new_city: str,
-    existing_dealers: list, threshold: float = 0.6
+    existing_dealers: list, threshold: float = 0.85
 ) -> int | None:
     """在同城市经销商中寻找最佳模糊匹配，返回 dealer.id 或 None"""
     new_short = extract_short_name(new_name)
     if not new_short:
         return None
+    # 城市名归一化：去"市"后缀
+    norm_city = new_city.rstrip("市") if new_city else ""
     best_id = None
     best_score = 0.0
     for dealer in existing_dealers:
-        if dealer.city != new_city:
+        dealer_city = (dealer.city or "").rstrip("市")
+        if dealer_city != norm_city:
             continue
         existing_short = dealer.short_name or extract_short_name(dealer.name)
         if not existing_short:
             continue
+        # 精确匹配 short_name
+        if new_short == existing_short:
+            return dealer.id
         score = SequenceMatcher(None, new_short, existing_short).ratio()
         if score > best_score and score >= threshold:
             best_score = score
@@ -75,304 +113,323 @@ def fuzzy_match_dealer(
     return best_id
 
 
-# ========== 车型 upsert ==========
+# ========== 汽车之家平台表 upsert ==========
 
-def _normalize_spec_name(name: str) -> str:
-    """去年份/多余空格，用于宽松匹配"""
-    return re.sub(r'\d{4}款\s*', '', name).strip()
-
-
-def upsert_spec(
-    db: Session, series_id: int, name: str, guide_price: float = None,
-    autohome_spec_id: int = None, dongchedi_car_id: int = None,
-    yiche_car_id: int = None,
-    platform: str = None,
-) -> int:
-    """写入或更新 car_spec 记录。
-    - 精确匹配：series_id + name
-    - 宽松匹配（P1 fix）：去年份后相同视为同款，补填平台ID不新建行
-    - 平台独立 is_active 字段：更新对应平台字段并重算 is_active
-    返回新增数量（0 或 1）
-    """
-    if not name:
-        return 0
-
-    # 精确查找
-    existing = db.query(CarSpec).filter(
-        CarSpec.series_id == series_id, CarSpec.name == name
-    ).first()
-
-    # 宽松匹配：去年份后相同
-    if not existing:
-        normalized = _normalize_spec_name(name)
-        if normalized:
-            candidates = db.query(CarSpec).filter(CarSpec.series_id == series_id).all()
-            for c in candidates:
-                if _normalize_spec_name(c.name) == normalized:
-                    existing = c
-                    break
-
-    if existing:
-        if autohome_spec_id and not existing.autohome_spec_id:
-            existing.autohome_spec_id = autohome_spec_id
-        if dongchedi_car_id and not existing.dongchedi_car_id:
-            existing.dongchedi_car_id = dongchedi_car_id
-        if yiche_car_id and not existing.yiche_car_id:
-            existing.yiche_car_id = yiche_car_id
-        if guide_price and not existing.guide_price:
-            existing.guide_price = guide_price
-        # 更新平台 is_active，重算综合 is_active
-        _set_platform_active(existing, platform, True)
-        # 不在此处 commit，由调用方（fetch_specs）批量 commit
-        return 0
-    else:
-        spec = CarSpec(
-            series_id=series_id, name=name, guide_price=guide_price,
-            autohome_spec_id=autohome_spec_id,
-            dongchedi_car_id=dongchedi_car_id,
-            yiche_car_id=yiche_car_id,
-        )
-        _set_platform_active(spec, platform, True)
-        db.add(spec)
-        # 不在此处 commit，由调用方批量 commit
-        return 1
+def upsert_ah_spec(db: Session, series_id: int, task_id: int,
+                   ah_spec_id: int, name: str, guide_price: float = None):
+    stmt = mysql_insert(AhCarSpec).values(
+        series_id=series_id, ah_spec_id=ah_spec_id,
+        name=name, guide_price=guide_price,
+        is_active=True, task_id=task_id,
+    )
+    stmt = stmt.on_duplicate_key_update(
+        name=stmt.inserted.name,
+        guide_price=stmt.inserted.guide_price,
+        is_active=True,
+        task_id=stmt.inserted.task_id,
+        updated_at=_cn_now(),
+    )
+    db.execute(stmt)
 
 
-def _set_platform_active(spec: CarSpec, platform: str | None, value: bool):
-    """设置平台 is_active 字段，同时重算综合 is_active"""
-    if platform == "autohome":
-        spec.ah_is_active = value
-    elif platform == "dongchedi":
-        spec.dcd_is_active = value
-    elif platform == "yiche":
-        spec.yc_is_active = value
-    # 重算综合 is_active：任意平台在售即为 True
-    spec.is_active = bool(spec.ah_is_active or spec.dcd_is_active or spec.yc_is_active)
-
-
-def deactivate_missing_specs(
-    db: Session, series_id: int, platform: str, active_ids: list
-):
-    """将不在 active_ids 中的旧款的平台 is_active 标为 False，重算综合 is_active
-    注意：active_ids 为空时仍然执行（表示该平台该车系全部下线）
-    """
-    col_map = {
-        "autohome": (CarSpec.autohome_spec_id, "ah_is_active"),
-        "dongchedi": (CarSpec.dongchedi_car_id, "dcd_is_active"),
-        "yiche": (CarSpec.yiche_car_id, "yc_is_active"),
-    }
-    if platform not in col_map:
-        return
-    id_col, active_field = col_map[platform]
-    # active_ids 为空时查询所有有该平台ID的记录（全部标为下线）
-    stale_query = db.query(CarSpec).filter(
-        CarSpec.series_id == series_id,
-        id_col.isnot(None),
-        getattr(CarSpec, active_field) == True,
+def deactivate_ah_missing(db: Session, series_id: int, active_ids: list[int]):
+    """将不在 active_ids 中的汽车之家车型标为下线"""
+    q = db.query(AhCarSpec).filter(
+        AhCarSpec.series_id == series_id,
+        AhCarSpec.is_active == True,
     )
     if active_ids:
-        stale_query = stale_query.filter(id_col.notin_(active_ids))
-    stale = stale_query.all()
-    for spec in stale:
-        setattr(spec, active_field, False)
-        spec.is_active = bool(spec.ah_is_active or spec.dcd_is_active or spec.yc_is_active)
-    if stale:
-        db.commit()
+        q = q.filter(AhCarSpec.ah_spec_id.notin_(active_ids))
+    for spec in q.all():
+        spec.is_active = False
 
 
-# ========== 经销商 upsert ==========
-
-def ensure_dealer(
-    db: Session, name: str, province: str, city: str,
-    dealer_type: str = "4S店",
-    autohome_dealer_id: int = None, autohome_name: str = None,
-    dongchedi_dealer_id: str = None, dongchedi_name: str = None,
-    yiche_dealer_id: str = None, yiche_name: str = None,
-) -> "Dealer | None":
-    """查找或新建经销商，返回 Dealer 对象；name 为空返回 None"""
-    if not name:
-        return None
-    # 按平台ID查找
-    if autohome_dealer_id:
-        d = db.query(Dealer).filter(Dealer.autohome_dealer_id == autohome_dealer_id).first()
-        if d:
-            _fill_dealer_ids(d, db, autohome_dealer_id=autohome_dealer_id,
-                             autohome_name=autohome_name)
-            return d
-    if dongchedi_dealer_id:
-        d = db.query(Dealer).filter(Dealer.dongchedi_dealer_id == dongchedi_dealer_id).first()
-        if d:
-            _fill_dealer_ids(d, db, dongchedi_dealer_id=dongchedi_dealer_id,
-                             dongchedi_name=dongchedi_name)
-            return d
-    if yiche_dealer_id:
-        d = db.query(Dealer).filter(Dealer.yiche_dealer_id == yiche_dealer_id).first()
-        if d:
-            _fill_dealer_ids(d, db, yiche_dealer_id=yiche_dealer_id,
-                             yiche_name=yiche_name)
-            return d
-    # 新建
+def upsert_ah_dealer(db: Session, task_id: int,
+                     ah_dealer_id: int, name: str,
+                     province: str, city: str, dealer_type: str = "4S店",
+                     address: str = ""):
     short = extract_short_name(name)
-    dealer = Dealer(
-        name=name, short_name=short,
+    stmt = mysql_insert(AhDealer).values(
+        ah_dealer_id=ah_dealer_id, name=name, short_name=short,
         province=province, city=city, dealer_type=dealer_type,
-        autohome_dealer_id=autohome_dealer_id, autohome_name=autohome_name,
-        dongchedi_dealer_id=dongchedi_dealer_id, dongchedi_name=dongchedi_name,
-        yiche_dealer_id=yiche_dealer_id, yiche_name=yiche_name,
+        address=address, task_id=task_id,
     )
-    db.add(dealer)
-    db.commit()
-    db.refresh(dealer)
-    return dealer
+    stmt = stmt.on_duplicate_key_update(
+        name=stmt.inserted.name,
+        short_name=stmt.inserted.short_name,
+        province=stmt.inserted.province,
+        city=stmt.inserted.city,
+        address=stmt.inserted.address,
+        task_id=stmt.inserted.task_id,
+        updated_at=_cn_now(),
+    )
+    db.execute(stmt)
 
 
-def _fill_dealer_ids(dealer: "Dealer", db: Session, **kwargs):
-    """将缺失的平台ID填充到已有经销商记录"""
-    changed = False
-    for key, val in kwargs.items():
-        if val and not getattr(dealer, key, None):
-            setattr(dealer, key, val)
-            changed = True
-    if changed:
-        db.commit()
+def upsert_ah_price(db: Session, crawl_date: date, task_id: int,
+                    series_id: int, ah_spec_id: int, ah_dealer_id: int,
+                    province_id: int, dealer_price: float, guide_price: float = None,
+                    ah_city_id: int = None):
+    stmt = mysql_insert(AhPrice).values(
+        crawl_date=crawl_date, series_id=series_id,
+        ah_spec_id=ah_spec_id, ah_dealer_id=ah_dealer_id,
+        province_id=province_id, ah_city_id=ah_city_id,
+        dealer_price=dealer_price, guide_price=guide_price,
+        task_id=task_id,
+    )
+    stmt = stmt.on_duplicate_key_update(
+        dealer_price=stmt.inserted.dealer_price,
+        guide_price=stmt.inserted.guide_price,
+        ah_city_id=stmt.inserted.ah_city_id,
+        task_id=stmt.inserted.task_id,
+        updated_at=_cn_now(),
+    )
+    db.execute(stmt)
 
 
-# ========== 报价 upsert ==========
+# ========== 懂车帝平台表 upsert ==========
 
-def upsert_dealer_price(
-    db: Session, crawl_date: date, dealer_id: int,
-    series_id: int, spec_id: "int | None",
-    source: str, dealer_price: "float | None",
-    guide_price: "float | None", discount: "float | None",
-    price_level: str, raw_data: str = None,
-) -> int:
-    """写入 dealer_price（INSERT ON DUPLICATE KEY UPDATE），返回 1 表示成功"""
-    effective_spec_id = spec_id if spec_id is not None else 0
-    row = {
-        "crawl_date": crawl_date,
-        "dealer_id": dealer_id,
-        "series_id": series_id,
-        "spec_id": effective_spec_id,
-        "source": source,
-        "dealer_price": dealer_price,
-        "guide_price": guide_price,
-        "discount": discount,
-        "price_level": price_level,
-        "raw_data": raw_data,
-    }
+def upsert_dcd_spec(db: Session, series_id: int, task_id: int,
+                    dcd_car_id: int, name: str, guide_price: float = None):
+    stmt = mysql_insert(DcdCarSpec).values(
+        series_id=series_id, dcd_car_id=dcd_car_id,
+        name=name, guide_price=guide_price,
+        is_active=True, task_id=task_id,
+    )
+    stmt = stmt.on_duplicate_key_update(
+        name=stmt.inserted.name,
+        guide_price=stmt.inserted.guide_price,
+        is_active=True,
+        task_id=stmt.inserted.task_id,
+        updated_at=_cn_now(),
+    )
+    db.execute(stmt)
+
+
+def deactivate_dcd_missing(db: Session, series_id: int, active_ids: list[int]):
+    q = db.query(DcdCarSpec).filter(
+        DcdCarSpec.series_id == series_id,
+        DcdCarSpec.is_active == True,
+    )
+    if active_ids:
+        q = q.filter(DcdCarSpec.dcd_car_id.notin_(active_ids))
+    for spec in q.all():
+        spec.is_active = False
+
+
+def upsert_dcd_dealer(db: Session, task_id: int,
+                      dcd_dealer_id: str, name: str,
+                      province: str, city: str, dealer_type: str = "4S店",
+                      address: str = ""):
+    short = extract_short_name(name)
+    stmt = mysql_insert(DcdDealer).values(
+        dcd_dealer_id=dcd_dealer_id, name=name, short_name=short,
+        province=province, city=city, dealer_type=dealer_type,
+        address=address, task_id=task_id,
+    )
+    # 现在从 address 解析城市，数据更可靠，允许更新
+    stmt = stmt.on_duplicate_key_update(
+        name=stmt.inserted.name,
+        short_name=stmt.inserted.short_name,
+        province=stmt.inserted.province,
+        city=stmt.inserted.city,
+        address=stmt.inserted.address,
+        task_id=stmt.inserted.task_id,
+        updated_at=_cn_now(),
+    )
+    db.execute(stmt)
+
+
+def upsert_dcd_price(db: Session, crawl_date: date, task_id: int,
+                     series_id: int, dcd_car_id: int, dcd_dealer_id: str,
+                     city_name: str, price: float, discount: float = None):
+    stmt = mysql_insert(DcdPrice).values(
+        crawl_date=crawl_date, series_id=series_id,
+        dcd_car_id=dcd_car_id, dcd_dealer_id=dcd_dealer_id,
+        city_name=city_name,
+        price=price, discount=discount,
+        task_id=task_id,
+    )
+    stmt = stmt.on_duplicate_key_update(
+        price=stmt.inserted.price,
+        discount=stmt.inserted.discount,
+        task_id=stmt.inserted.task_id,
+        updated_at=_cn_now(),
+    )
+    db.execute(stmt)
+
+
+# ========== 易车网平台表 upsert ==========
+
+def upsert_yc_spec(db: Session, series_id: int, task_id: int,
+                   yc_car_id: int, name: str, guide_price: float = None):
+    stmt = mysql_insert(YcCarSpec).values(
+        series_id=series_id, yc_car_id=yc_car_id,
+        name=name, guide_price=guide_price,
+        is_active=True, task_id=task_id,
+    )
+    stmt = stmt.on_duplicate_key_update(
+        name=stmt.inserted.name,
+        guide_price=stmt.inserted.guide_price,
+        is_active=True,
+        task_id=stmt.inserted.task_id,
+        updated_at=_cn_now(),
+    )
+    db.execute(stmt)
+
+
+def deactivate_yc_missing(db: Session, series_id: int, active_ids: list[int]):
+    q = db.query(YcCarSpec).filter(
+        YcCarSpec.series_id == series_id,
+        YcCarSpec.is_active == True,
+    )
+    if active_ids:
+        q = q.filter(YcCarSpec.yc_car_id.notin_(active_ids))
+    for spec in q.all():
+        spec.is_active = False
+
+
+def upsert_yc_dealer(db: Session, task_id: int,
+                     yc_dealer_id: str, name: str,
+                     province: str, city: str, dealer_type: str = "4S店"):
+    short = extract_short_name(name)
+    stmt = mysql_insert(YcDealer).values(
+        yc_dealer_id=yc_dealer_id, name=name, short_name=short,
+        province=province, city=city, dealer_type=dealer_type, task_id=task_id,
+    )
+    # province/city 只在 INSERT 时写入，UPDATE 时不覆盖
+    stmt = stmt.on_duplicate_key_update(
+        name=stmt.inserted.name,
+        short_name=stmt.inserted.short_name,
+        task_id=stmt.inserted.task_id,
+        updated_at=_cn_now(),
+    )
+    db.execute(stmt)
+
+
+def upsert_yc_price(db: Session, crawl_date: date, task_id: int,
+                    series_id: int, yc_car_id: int, yc_dealer_id: str,
+                    yc_city_id: int, price: float):
+    stmt = mysql_insert(YcPrice).values(
+        crawl_date=crawl_date, series_id=series_id,
+        yc_car_id=yc_car_id, yc_dealer_id=yc_dealer_id,
+        yc_city_id=yc_city_id,
+        price=price,
+        task_id=task_id,
+    )
+    stmt = stmt.on_duplicate_key_update(
+        price=stmt.inserted.price,
+        task_id=stmt.inserted.task_id,
+        updated_at=_cn_now(),
+    )
+    db.execute(stmt)
+
+
+# ========== API 调用日志（批量缓冲） ==========
+
+_log_buffer: list[dict] = []
+_log_lock = threading.Lock()
+_LOG_BATCH_SIZE = 50
+
+
+def log_api_call(
+    db_factory, task_id: int, platform: str, series_id: int,
+    api_name: str, url: str = "", request_params: str = "",
+    http_status: int = None, biz_status: str = "",
+    response_body: str = None,
+    success: bool = True,
+    error_type: str = None, error_msg: str = None,
+    duration_ms: int = 0,
+):
+    """记录 API 调用日志，缓冲到 _LOG_BATCH_SIZE 条后批量写入"""
+    # 生成 URL 解码后的可读版本（中文参数直接可读）
+    url_readable = ""
+    if url:
+        try:
+            url_readable = urllib.parse.unquote(url)[:2000]
+        except Exception:
+            url_readable = url[:2000]
+
+    entry = dict(
+        task_id=task_id, platform=platform, series_id=series_id,
+        api_name=api_name,
+        request_url=(url[:2000] if url else ""),
+        request_url_readable=url_readable,
+        request_params=(request_params[:1000] if request_params else ""),
+        http_status=http_status,
+        biz_status=(biz_status[:50] if biz_status else ""),
+        response_body=response_body,
+        success=success,
+        error_type=(error_type[:50] if error_type else None),
+        error_msg=(error_msg[:500] if error_msg else None),
+        duration_ms=duration_ms,
+    )
+
+    batch_to_write = None
+    with _log_lock:
+        _log_buffer.append(entry)
+        if len(_log_buffer) >= _LOG_BATCH_SIZE:
+            batch_to_write = _log_buffer.copy()
+            _log_buffer.clear()
+
+    if batch_to_write:
+        _write_log_batch(db_factory, batch_to_write)
+
+
+def flush_api_logs(db_factory):
+    """刷写缓冲区中剩余的日志（任务结束时调用）"""
+    with _log_lock:
+        batch = _log_buffer.copy()
+        _log_buffer.clear()
+    if batch:
+        _write_log_batch(db_factory, batch)
+
+
+def _write_log_batch(db_factory, batch: list[dict]):
+    """批量写入日志记录"""
+    db = db_factory()
     try:
-        stmt = mysql_insert(DealerPrice).values(**row)
-        stmt = stmt.on_duplicate_key_update(
-            dealer_price=stmt.inserted.dealer_price,
-            guide_price=stmt.inserted.guide_price,
-            discount=stmt.inserted.discount,
-            price_level=stmt.inserted.price_level,
-            raw_data=stmt.inserted.raw_data,
-        )
-        db.execute(stmt)
+        db.bulk_insert_mappings(ApiCallLog, batch)
         db.commit()
-        return 1
     except Exception as e:
         db.rollback()
-        logger.warning(f"[upsert_price] dealer={dealer_id} series={series_id}: {e}")
-        return 0
+        logger.debug(f"[log_api_call] 批量写入失败({len(batch)}条): {e}")
+    finally:
+        db.close()
 
 
-# ========== raw 表写入 ==========
+# ========== Origin 表过期数据清理 ==========
 
-def write_raw_autohome_spec(db: Session, task_id: int, series_id: int, spec: dict):
-    stmt = mysql_insert(RawAutohomeSpec).values(
-        task_id=task_id, series_id=series_id,
-        autohome_spec_id=spec["spec_id"],
-        spec_name=spec.get("spec_name", ""),
-        guide_price=round(spec["guide_price"] / 10000, 2) if spec.get("guide_price") else None,
-        state=spec.get("state"),
-        raw_json=json.dumps(spec, ensure_ascii=False)[:2000],
-    ).on_duplicate_key_update(fetched_at=_cn_now())
-    db.execute(stmt)
+ORIGIN_RETENTION_DAYS = int(os.getenv("ORIGIN_RETENTION_DAYS", "60"))
+
+_ORIGIN_TABLES = [
+    AhCarSpec, AhDealer, AhPrice,
+    DcdCarSpec, DcdDealer, DcdPrice,
+    YcCarSpec, YcDealer, YcPrice,
+]
 
 
-def write_raw_autohome_price(db: Session, task_id: int, series_id: int,
-                              spec_id: int, province_id: int, item: dict):
-    stmt = mysql_insert(RawAutohomePrice).values(
-        task_id=task_id, series_id=series_id,
-        autohome_spec_id=spec_id,
-        province_id=province_id,
-        autohome_dealer_id=item["dealer_id"],
-        dealer_name=item.get("dealer_name", ""),
-        city=item.get("city", ""),
-        dealer_price=round(item["news_price"] / 10000, 2) if item.get("news_price") else None,
-        guide_price=round(item["original_price"] / 10000, 2) if item.get("original_price") else None,
-        raw_json=json.dumps(item, ensure_ascii=False)[:2000],
-    ).on_duplicate_key_update(fetched_at=_cn_now())
-    db.execute(stmt)
-
-
-def write_raw_dongchedi_spec(db: Session, task_id: int, series_id: int,
-                              car: dict, tab_key: str = "online_all"):
-    stmt = mysql_insert(RawDongchediSpec).values(
-        task_id=task_id, series_id=series_id,
-        dongchedi_car_id=car["car_id"],
-        car_name=car.get("car_name", ""),
-        tab_key=tab_key,
-        raw_json=json.dumps(car, ensure_ascii=False)[:2000],
-    ).on_duplicate_key_update(fetched_at=_cn_now())
-    db.execute(stmt)
-
-
-def write_raw_dongchedi_price(db: Session, task_id: int, series_id: int,
-                               car_id: int, city_name: str, item: dict,
-                               price: float, discount: "float | None"):
-    dealer_id = str(item.get("dealer_id") or item.get("dealer_id_v2", ""))
-    stmt = mysql_insert(RawDongchediPrice).values(
-        task_id=task_id, series_id=series_id,
-        dongchedi_car_id=car_id,
-        city_name=city_name,
-        dongchedi_dealer_id=dealer_id,
-        dealer_name=item.get("dealer_name", ""),
-        price=price,
-        discount=discount,
-        raw_json=json.dumps(item, ensure_ascii=False)[:2000],
-    ).on_duplicate_key_update(fetched_at=_cn_now())
-    db.execute(stmt)
-
-
-def write_raw_yiche_spec(db: Session, task_id: int, series_id: int, car: dict):
-    stmt = mysql_insert(RawYicheSpec).values(
-        task_id=task_id, series_id=series_id,
-        yiche_car_id=car["car_id"],
-        spec_name=car.get("name", ""),
-        guide_price=float(car["refer_price"]) if car.get("refer_price") else None,
-        raw_json=json.dumps(car.get("raw", {}), ensure_ascii=False)[:2000],
-    ).on_duplicate_key_update(fetched_at=_cn_now())
-    db.execute(stmt)
-
-
-def write_raw_yiche_price(db: Session, task_id: int, series_id: int,
-                           car_id: int, city_id: int, item: dict, price: float):
-    stmt = mysql_insert(RawYichePrice).values(
-        task_id=task_id, series_id=series_id,
-        yiche_car_id=car_id,
-        yiche_city_id=city_id,
-        yiche_dealer_id=str(item["dealer_id"]),
-        dealer_name=item.get("dealer_name", ""),
-        price=price,
-        raw_json=json.dumps(item.get("raw", {}), ensure_ascii=False)[:2000],
-    ).on_duplicate_key_update(fetched_at=_cn_now())
-    db.execute(stmt)
-
-
-def write_fetch_log(db: Session, task_id: int, platform: str,
-                    series_id: int, request_key: str,
-                    status: str, error_msg: str = ""):
-    """记录失败或空响应到 raw_fetch_log"""
+def cleanup_origin_tables(db_factory, retention_days: int = None) -> dict:
+    """清理超过 retention_days 天的 origin 数据，返回各表删除行数"""
+    days = retention_days if retention_days is not None else ORIGIN_RETENTION_DAYS
+    cutoff = _cn_now() - timedelta(days=days)
+    stats = {}
+    db = db_factory()
     try:
-        log = RawFetchLog(
-            task_id=task_id, platform=platform, series_id=series_id,
-            request_key=request_key, status=status,
-            error_msg=error_msg[:500] if error_msg else "",
-        )
-        db.add(log)
+        for model in _ORIGIN_TABLES:
+            table_name = model.__tablename__
+            deleted = db.query(model).filter(model.updated_at < cutoff).delete(synchronize_session=False)
+            stats[table_name] = deleted
+        # 同时清理过期的 api_call_log
+        deleted_logs = db.query(ApiCallLog).filter(ApiCallLog.created_at < cutoff).delete(synchronize_session=False)
+        stats["api_call_log"] = deleted_logs
         db.commit()
-    except Exception:
+        total = sum(stats.values())
+        if total > 0:
+            logger.info(f"[cleanup] 清理 {days} 天前数据: {stats}")
+    except Exception as e:
         db.rollback()
+        logger.error(f"[cleanup] 清理失败: {e}")
+    finally:
+        db.close()
+    return stats
