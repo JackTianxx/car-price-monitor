@@ -1,12 +1,9 @@
 """
-易车网采集器
+易车网采集器（ETL 重构版）
 
 spec 采集：car_list_condition（onSaleCarList 已是在售款）
 price 采集：car_dealers（car × city 全量并发）
-双写：raw_yiche_spec / raw_yiche_price + car_spec / dealer / dealer_price
-
-P0 修复：_api_get_prices 返回 None 表示请求失败（区别于 [] = 无经销商数据）
-P1 修复：Semaphore=4, timeout=5s, retry=1
+写入目标：yc_car_spec / yc_dealer / yc_price（Platform Layer）
 """
 import json
 import hashlib
@@ -17,20 +14,20 @@ import time as _time
 import urllib.parse
 import httpx
 
-from app.models import CarSeries, CarSpec, Dealer, MonitorCity
+from app.models import CarSeries, YcCarSpec, City
 from app.scrapers.base import (
     safe_request, get_breaker, YICHE_HEADERS, YICHE_PC_CID,
     YICHE_PC_ENCRYPT_KEY, _cn_today,
 )
 from app.scrapers.db_ops import (
-    upsert_spec, deactivate_missing_specs, ensure_dealer,
-    upsert_dealer_price, write_raw_yiche_spec,
-    write_raw_yiche_price, write_fetch_log,
+    upsert_yc_spec, deactivate_yc_missing,
+    upsert_yc_dealer, upsert_yc_price,
+    log_api_call,
 )
 
 logger = logging.getLogger(__name__)
 
-YICHE_SEMAPHORE = 4   # P1: 降至4（原8）
+YICHE_SEMAPHORE = 5
 
 
 def _yiche_sign(param_str: str, timestamp: str) -> str:
@@ -70,15 +67,23 @@ class YicheScraper:
             for series in series_list:
                 if series.yiche_slug and series.yiche_slug.isdigit():
                     total += await self.fetch_specs(series)
-        if "prices" in phases:
+        # dealers 和 prices 都需要 cities
+        need_cities = "dealers" in phases or "prices" in phases
+        cities = []
+        if need_cities:
             db = self.db_factory()
             try:
-                cities = db.query(MonitorCity).filter(
-                    MonitorCity.is_active == True,
-                    MonitorCity.yiche_city_id.isnot(None),
+                cities = db.query(City).filter(
+                    City.is_active == True,
+                    City.yiche_city_id.isnot(None),
                 ).all()
             finally:
                 db.close()
+        if "dealers" in phases:
+            for series in series_list:
+                if series.yiche_slug and series.yiche_slug.isdigit():
+                    total += await self.fetch_dealers(series, cities)
+        if "prices" in phases:
             for series in series_list:
                 if series.yiche_slug and series.yiche_slug.isdigit():
                     total += await self.fetch_prices(series, cities)
@@ -88,27 +93,40 @@ class YicheScraper:
 
     async def fetch_specs(self, series: CarSeries) -> int:
         db = self.db_factory()
+        start = _time.monotonic()
         try:
-            cars = await self._api_get_cars(series.yiche_slug)
+            cars, url, resp_text = await self._api_get_cars(series.yiche_slug)
+            duration = int((_time.monotonic() - start) * 1000)
+
             if cars is None:
-                write_fetch_log(db, self.task_id, "yiche", series.id,
-                                f"serial={series.yiche_slug}", "error", "spec API 失败")
-                db.commit()
+                log_api_call(
+                    self.db_factory, self.task_id, "yiche", series.id,
+                    "specs", url=url or "", success=False,
+                    error_type="timeout", error_msg="spec API 失败",
+                    response_body=resp_text,
+                    duration_ms=duration,
+                )
                 return 0
-            count = 0
+
+            log_api_call(
+                self.db_factory, self.task_id, "yiche", series.id,
+                "specs", url=url or "", success=True, http_status=200,
+                response_body=resp_text,
+                duration_ms=duration,
+            )
+
             for car in cars:
                 guide = float(car["refer_price"]) if car.get("refer_price") else None
-                write_raw_yiche_spec(db, self.task_id, series.id, car)
-                count += upsert_spec(
-                    db, series.id, car["name"], guide,
-                    yiche_car_id=car.get("car_id"),
-                    platform="yiche",
-                )
+                upsert_yc_spec(db, series.id, self.task_id,
+                               car["car_id"], car["name"], guide)
             db.commit()
-            active_ids = [str(c["car_id"]) for c in cars if c.get("car_id")]
-            deactivate_missing_specs(db, series.id, "yiche", active_ids)
-            logger.info(f"[YC specs] {series.name}: {len(cars)} 款，新增 {count}")
-            return count
+
+            active_ids = [c["car_id"] for c in cars if c.get("car_id")]
+            deactivate_yc_missing(db, series.id, active_ids)
+            db.commit()
+
+            logger.info(f"[YC specs] {series.name}: {len(cars)} 款")
+            return len(cars)
         except Exception as e:
             db.rollback()
             logger.error(f"[YC fetch_specs] {series.name}: {e}")
@@ -117,7 +135,7 @@ class YicheScraper:
         finally:
             db.close()
 
-    async def _api_get_cars(self, serial_id: str) -> list[dict] | None:
+    async def _api_get_cars(self, serial_id: str) -> tuple[list[dict] | None, str, str]:
         param_obj = {"serialId": serial_id}
         param_str = json.dumps(param_obj, separators=(",", ":"))
         headers = _yiche_build_headers(param_str)
@@ -128,11 +146,12 @@ class YicheScraper:
         async with httpx.AsyncClient() as client:
             resp = await safe_request(client, url, headers, timeout=10, platform="yiche")
         if resp is None:
-            return None
+            return None, url, ""
+        resp_text = resp.text
         try:
             data = resp.json()
             if data.get("status") != "1" or not data.get("data"):
-                return []
+                return [], url, resp_text
             results = []
             for car_group in data["data"].get("onSaleCarList", []):
                 year = car_group.get("year", "")
@@ -144,21 +163,99 @@ class YicheScraper:
                             "car_id": car.get("id"),
                             "name": spec_name,
                             "refer_price": car.get("referPrice"),
-                            "raw": car,
                         })
-            return results
+            return results, url, resp_text
         except Exception:
-            return []
+            return [], url, resp_text
+
+    # ---------- Dealer 采集 ----------
+
+    async def fetch_dealers(self, series: CarSeries, cities: list) -> int:
+        """按车系+城市采集经销商列表 → yc_dealer"""
+        if not series.yiche_slug:
+            return 0
+        db = self.db_factory()
+        try:
+            car_specs = db.query(YcCarSpec).filter(
+                YcCarSpec.series_id == series.id,
+                YcCarSpec.is_active == True,
+            ).all()
+        finally:
+            db.close()
+
+        if not car_specs:
+            logger.info(f"[YC dealers] {series.name}: 无车型，跳过")
+            return 0
+
+        # 取第一个 car_id 即可（同车系经销商基本一致）
+        car_id = str(car_specs[0].yc_car_id)
+        serial_id = str(series.yiche_slug) if series.yiche_slug else ""
+
+        tasks = [self._fetch_dealers_city(series, car_id, serial_id, city) for city in cities]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        total = sum(r for r in results if isinstance(r, int))
+        logger.info(f"[YC dealers] {series.name}: {total} 家经销商（{len(cities)} 城）")
+        return total
+
+    async def _fetch_dealers_city(self, series: CarSeries, car_id: str, serial_id: str, city) -> int:
+        """单城市经销商采集（复用 car_dealers 接口，只存经销商不存报价）"""
+        async with self.sem:
+            if self.breaker.is_open:
+                self.breaker.record_skip()
+                return 0
+            db = self.db_factory()
+            start = _time.monotonic()
+            try:
+                city_id = str(city.yiche_city_id) if city.yiche_city_id else ""
+                if not city_id:
+                    return 0
+                items, url, resp_text = await self._api_get_prices(car_id, serial_id, city_id)
+                duration = int((_time.monotonic() - start) * 1000)
+
+                if items is None:
+                    self.breaker.record_failure()
+                    log_api_call(
+                        self.db_factory, self.task_id, "yiche", series.id,
+                        "dealers", url=url or "", success=False,
+                        error_type="timeout", error_msg="经销商API请求失败",
+                        response_body=resp_text, duration_ms=duration,
+                    )
+                    return 0
+
+                log_api_call(
+                    self.db_factory, self.task_id, "yiche", series.id,
+                    "dealers", url=url or "", success=True, http_status=200,
+                    response_body=resp_text, duration_ms=duration,
+                )
+
+                count = 0
+                for item in items:
+                    if not item.get("dealer_id"):
+                        continue
+                    upsert_yc_dealer(
+                        db, self.task_id, str(item["dealer_id"]), item["dealer_name"],
+                        "", item.get("city_name", ""),  # 易车无省份
+                        "",  # 易车无dealer_type
+                    )
+                    count += 1
+                db.commit()
+                return count
+            except Exception as e:
+                db.rollback()
+                logger.error(f"[YC _fetch_dealers_city] {series.name} city={city.name}: {e}")
+                self.breaker.record_failure()
+                return 0
+            finally:
+                db.close()
 
     # ---------- Price 采集 ----------
 
     async def fetch_prices(self, series: CarSeries, cities: list) -> int:
         db = self.db_factory()
         try:
-            yiche_specs = db.query(CarSpec).filter(
-                CarSpec.series_id == series.id,
-                CarSpec.yiche_car_id.isnot(None),
-                CarSpec.yc_is_active == True,
+            yiche_specs = db.query(YcCarSpec).filter(
+                YcCarSpec.series_id == series.id,
+                YcCarSpec.is_active == True,
             ).all()
         finally:
             db.close()
@@ -176,7 +273,7 @@ class YicheScraper:
         logger.info(f"[YC prices] {series.name}: {total} 条报价")
         return total
 
-    async def _fetch_one(self, series: CarSeries, spec: CarSpec, city: MonitorCity) -> int:
+    async def _fetch_one(self, series: CarSeries, spec: YcCarSpec, city: City) -> int:
         async with self.sem:
             if self.breaker.is_open:
                 self.breaker.record_skip()
@@ -184,42 +281,48 @@ class YicheScraper:
             if not city.yiche_city_id:
                 return 0
             db = self.db_factory()
+            start = _time.monotonic()
             try:
                 city_id_str = str(city.yiche_city_id)
-                items = await self._api_get_prices(
-                    str(spec.yiche_car_id), series.yiche_slug, city_id_str
+                items, url, resp_text = await self._api_get_prices(
+                    str(spec.yc_car_id), series.yiche_slug, city_id_str
                 )
-                req_key = f"car={spec.yiche_car_id}&city={city.yiche_city_id}"
+                duration = int((_time.monotonic() - start) * 1000)
 
-                # P0 修复：None = 请求失败（触发熔断），[] = 无数据（正常）
                 if items is None:
                     self.breaker.record_failure()
-                    write_fetch_log(db, self.task_id, "yiche", series.id,
-                                    req_key, "error", "请求失败/超时")
-                    db.commit()
+                    log_api_call(
+                        self.db_factory, self.task_id, "yiche", series.id,
+                        "prices", url=url or "",
+                        request_params=json.dumps({"carId": spec.yc_car_id, "cityId": city.yiche_city_id}),
+                        success=False, error_type="timeout",
+                        error_msg="请求失败/超时",
+                        response_body=resp_text,
+                        duration_ms=duration,
+                    )
                     return 0
                 if not items:
-                    db.commit()
+                    log_api_call(
+                        self.db_factory, self.task_id, "yiche", series.id,
+                        "prices", url=url or "",
+                        request_params=json.dumps({"carId": spec.yc_car_id, "cityId": city.yiche_city_id}),
+                        success=True, http_status=200,
+                        error_type="empty_data",
+                        response_body=resp_text,
+                        duration_ms=duration,
+                    )
                     return 0
 
-                self.breaker.record_success()
+                log_api_call(
+                    self.db_factory, self.task_id, "yiche", series.id,
+                    "prices", url=url or "",
+                    request_params=json.dumps({"carId": spec.yc_car_id, "cityId": city.yiche_city_id}),
+                    success=True, http_status=200,
+                    response_body=resp_text,
+                    duration_ms=duration,
+                )
+
                 today = _cn_today()
-
-                # 第一步：raw 写入
-                for item in items:
-                    if not item.get("dealer_id") or not item.get("dealer_price"):
-                        continue
-                    try:
-                        price_val = float(item["dealer_price"])
-                    except (ValueError, TypeError):
-                        continue
-                    write_raw_yiche_price(
-                        db, self.task_id, series.id,
-                        spec.yiche_car_id, city.yiche_city_id, item, price_val,
-                    )
-                db.commit()
-
-                # 第二步：业务写入
                 count = 0
                 for item in items:
                     if not item.get("dealer_id") or not item.get("dealer_price"):
@@ -228,43 +331,35 @@ class YicheScraper:
                         price_val = float(item["dealer_price"])
                     except (ValueError, TypeError):
                         continue
-                    guide = spec.guide_price
-                    fav = None
-                    if item.get("favorable_price"):
-                        try:
-                            fav = float(item["favorable_price"])
-                        except (ValueError, TypeError):
-                            pass
-                    disc = fav if fav else (
-                        round(guide - price_val, 2) if guide and price_val < guide else None
+
+                    upsert_yc_dealer(
+                        db, self.task_id, str(item["dealer_id"]),
+                        item.get("dealer_name", ""),
+                        city.province, city.name,
+                        "4S店",
                     )
-                    dealer = ensure_dealer(
-                        db, item.get("dealer_name", ""),
-                        city.province, city.name, "4S店",
-                        yiche_dealer_id=str(item["dealer_id"]),
-                        yiche_name=item.get("dealer_name", ""),
+                    upsert_yc_price(
+                        db, today, self.task_id, series.id,
+                        spec.yc_car_id, str(item["dealer_id"]),
+                        city.yiche_city_id, price_val,
                     )
-                    if not dealer:
-                        continue
-                    count += upsert_dealer_price(
-                        db, today, dealer.id, series.id, spec.id,
-                        "yiche", price_val, guide, disc, "dealer",
-                        json.dumps(item.get("raw", {}), ensure_ascii=False)[:2000],
-                    )
+                    count += 1
                 db.commit()
                 return count
             except Exception as e:
                 db.rollback()
-                logger.error(f"[YC _fetch_one] {series.name} car={spec.yiche_car_id} {city.name}: {e}")
+                logger.error(f"[YC _fetch_one] {series.name} car={spec.yc_car_id} {city.name}: {e}")
                 self.breaker.record_failure()
                 return 0
             finally:
                 db.close()
 
-    async def _api_get_prices(self, car_id: str, serial_id: str, city_id: str) -> list[dict] | None:
-        """返回经销商报价列表。None = 请求失败（触发熔断），[] = 无数据（正常）"""
+    async def _api_get_prices(self, car_id: str, serial_id: str, city_id: str) -> tuple[list[dict] | None, str, str]:
+        """返回 (经销商报价列表, url, first_resp_text)。None=请求失败，[]=无数据"""
         results = []
         page = 1
+        first_url = ""
+        first_resp_text = ""
         async with httpx.AsyncClient() as client:
             while True:
                 param_obj = {
@@ -277,15 +372,16 @@ class YicheScraper:
                     f"https://mapi.yiche.com/web_api/dealer_api/api/v1/dealer/car_dealers"
                     f"?cid={YICHE_PC_CID}&param={urllib.parse.quote(param_str)}"
                 )
-                # P1: timeout=5s, retry=1（原10s, retry=3）
+                if page == 1:
+                    first_url = url
                 resp = await safe_request(
                     client, url, headers,
                     timeout=5, max_retries=1, platform="yiche",
                 )
                 if resp is None:
-                    # 第一页失败 = 请求失败，返回 None 触发熔断
-                    # 后续页失败 = 返回已有数据（不丢弃）
-                    return None if page == 1 else results
+                    return (None if page == 1 else results), first_url, first_resp_text
+                if page == 1:
+                    first_resp_text = resp.text
                 try:
                     data = resp.json()
                     if data.get("status") != "1" or not data.get("data"):
@@ -301,7 +397,6 @@ class YicheScraper:
                             "dealer_price": d.get("carMinPrice"),
                             "favorable_price": d.get("favorablePrice"),
                             "city_name": d.get("dealerCityName", ""),
-                            "raw": d,
                         })
                     count = data["data"].get("count", 0)
                     if page * 20 >= count:
@@ -310,4 +405,4 @@ class YicheScraper:
                     await asyncio.sleep(random.uniform(0.1, 0.3))
                 except Exception:
                     break
-        return results
+        return results, first_url, first_resp_text
