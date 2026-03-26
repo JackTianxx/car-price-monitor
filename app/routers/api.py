@@ -482,6 +482,9 @@ def dealer_workbench(city: str, db: Session = Depends(get_db)):
     yc_mapped = {d.yiche_dealer_id for d in dealers if d.yiche_dealer_id}
 
     def _origin_list(model, id_field, platform, mapped_set):
+        from app.scrapers.db_ops import fuzzy_match_dealer, extract_short_name
+        from difflib import SequenceMatcher
+
         subq = db.query(func.max(model.id)).filter(
             model.city == city
         ).group_by(getattr(model, id_field)).subquery()
@@ -489,17 +492,31 @@ def dealer_workbench(city: str, db: Session = Depends(get_db)):
         result = []
         for r in rows:
             pid = str(getattr(r, id_field))
-            result.append({
+            is_mapped = getattr(r, id_field) in mapped_set
+            item = {
                 "platform_dealer_id": pid,
                 "name": r.name,
                 "short_name": getattr(r, "short_name", ""),
                 "address": getattr(r, "address", None),
-                "is_mapped": getattr(r, id_field) in mapped_set,
+                "is_mapped": is_mapped,
                 "unified_dealer_id": next(
                     (d.id for d in dealers if getattr(d, f"{platform}_dealer_id") == getattr(r, id_field)),
                     None
                 ),
-            })
+            }
+            # 未匹配的 origin dealer 计算推荐
+            if not is_mapped:
+                matched_id = fuzzy_match_dealer(r.name, city, dealers, threshold=0.85)
+                if matched_id:
+                    matched_d = next((d for d in dealers if d.id == matched_id), None)
+                    if matched_d:
+                        new_short = extract_short_name(r.name)
+                        old_short = matched_d.short_name or extract_short_name(matched_d.name)
+                        sim = round(SequenceMatcher(None, new_short, old_short).ratio(), 2)
+                        item["recommended_dealer_id"] = matched_d.id
+                        item["recommended_dealer_name"] = matched_d.name
+                        item["similarity"] = sim
+            result.append(item)
         return result
 
     origin_ah = _origin_list(AhDealer, "ah_dealer_id", "autohome", ah_mapped)
