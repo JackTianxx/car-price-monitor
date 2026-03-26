@@ -1,10 +1,15 @@
 import asyncio
 import json
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import func, distinct, case, text
 from app.database import get_db, SessionLocal
-from app.models import CrawlTask, CarSeries, CarSpec, Dealer, DealerPrice, MonitorCity
+from app.models import (
+    CrawlTask, CarSeries, CarSpec, Dealer, DealerPrice, City,
+    AhCarSpec, AhDealer, AhPrice, DcdCarSpec, DcdDealer, DcdPrice,
+    YcCarSpec, YcDealer, YcPrice, ApiCallLog,
+)
 from app.orchestrator import run_crawl
 from app.scrapers.base import _breakers, _limiters
 from app.scrapers.search import (
@@ -16,6 +21,21 @@ from app.scrapers.search import (
 from app.scheduler import get_schedule_status, toggle_scheduler, update_schedule_time
 
 router = APIRouter(prefix="/api")
+
+
+class CreateAndBindRequest(BaseModel):
+    name: str
+    province: str
+    city: str
+    platform: str
+    platform_dealer_id: str
+    dealer_type: str = "4S店"
+
+class BindDealerRequest(BaseModel):
+    dealer_id: int
+    platform: str
+    platform_dealer_id: str
+    platform_name: str = ""
 
 
 # ========== 车系管理 ==========
@@ -217,13 +237,22 @@ def update_spec(
 # ========== 城市管理 ==========
 
 @router.get("/cities")
-def list_cities(db: Session = Depends(get_db)):
-    rows = db.query(MonitorCity).order_by(MonitorCity.province, MonitorCity.name).all()
+def list_cities(
+    province: str = "",
+    is_active: bool = None,
+    db: Session = Depends(get_db),
+):
+    q = db.query(City)
+    if province:
+        q = q.filter(City.province == province)
+    if is_active is not None:
+        q = q.filter(City.is_active == is_active)
+    rows = q.order_by(City.province, City.name).all()
     return [
         {
             "id": c.id, "name": c.name, "province": c.province,
-            "autohome_province_id": c.autohome_province_id,
-            "dongchedi_name": c.dongchedi_name,
+            "region_id": c.region_id,
+            "province_id": c.province_id,
             "yiche_city_id": c.yiche_city_id,
             "is_active": c.is_active,
         }
@@ -234,19 +263,12 @@ def list_cities(db: Session = Depends(get_db)):
 @router.put("/cities/{city_id}")
 def update_city(
     city_id: int,
-    autohome_province_id: int = None, dongchedi_name: str = None,
-    yiche_city_id: int = None, is_active: bool = None,
+    is_active: bool = None,
     db: Session = Depends(get_db),
 ):
-    c = db.query(MonitorCity).get(city_id)
+    c = db.query(City).get(city_id)
     if not c:
         return {"error": "城市不存在"}
-    if autohome_province_id is not None:
-        c.autohome_province_id = autohome_province_id
-    if dongchedi_name is not None:
-        c.dongchedi_name = dongchedi_name
-    if yiche_city_id is not None:
-        c.yiche_city_id = yiche_city_id
     if is_active is not None:
         c.is_active = is_active
     db.commit()
@@ -383,6 +405,138 @@ def unmatch_dealer(dealer_id: int, db: Session = Depends(get_db)):
     return {"message": "已取消匹配"}
 
 
+@router.get("/dealers/pending")
+def list_pending_dealers(
+    platform: str = "",
+    city: str = "",
+    page: int = 1,
+    page_size: int = 50,
+    db: Session = Depends(get_db),
+):
+    """查询 origin 表中未映射到 unified dealer 的经销商"""
+    results = []
+
+    # 已映射的 platform_id 集合
+    mapped_ah = set(
+        r[0] for r in db.query(Dealer.autohome_dealer_id)
+        .filter(Dealer.autohome_dealer_id.isnot(None)).all()
+    )
+    mapped_dcd = set(
+        r[0] for r in db.query(Dealer.dongchedi_dealer_id)
+        .filter(Dealer.dongchedi_dealer_id.isnot(None)).all()
+    )
+    mapped_yc = set(
+        r[0] for r in db.query(Dealer.yiche_dealer_id)
+        .filter(Dealer.yiche_dealer_id.isnot(None)).all()
+    )
+
+    if not platform or platform == "autohome":
+        for d in db.query(AhDealer).all():
+            if d.ah_dealer_id not in mapped_ah:
+                if city and city not in (d.city or ""):
+                    continue
+                results.append({
+                    "platform": "autohome",
+                    "platform_dealer_id": str(d.ah_dealer_id),
+                    "name": d.name,
+                    "short_name": d.short_name,
+                    "city": d.city,
+                    "province": d.province,
+                })
+
+    if not platform or platform == "dongchedi":
+        for d in db.query(DcdDealer).all():
+            if d.dcd_dealer_id not in mapped_dcd:
+                if city and city not in (d.city or ""):
+                    continue
+                results.append({
+                    "platform": "dongchedi",
+                    "platform_dealer_id": d.dcd_dealer_id,
+                    "name": d.name,
+                    "short_name": d.short_name,
+                    "city": d.city,
+                    "province": d.province,
+                })
+
+    if not platform or platform == "yiche":
+        for d in db.query(YcDealer).all():
+            if d.yc_dealer_id not in mapped_yc:
+                if city and city not in (d.city or ""):
+                    continue
+                results.append({
+                    "platform": "yiche",
+                    "platform_dealer_id": d.yc_dealer_id,
+                    "name": d.name,
+                    "short_name": d.short_name,
+                    "city": d.city,
+                    "province": d.province,
+                })
+
+    total = len(results)
+    start = (page - 1) * page_size
+    return {"total": total, "items": results[start:start + page_size]}
+
+
+@router.post("/dealers/create-and-bind")
+def create_and_bind_dealer(req: CreateAndBindRequest, db: Session = Depends(get_db)):
+    """创建新的 unified dealer 并绑定一个平台 ID"""
+    from app.scrapers.db_ops import extract_short_name
+    short = extract_short_name(req.name)
+    new_dealer = Dealer(
+        name=req.name, short_name=short,
+        province=req.province, city=req.city,
+        dealer_type=req.dealer_type,
+        match_status="manual_matched",
+    )
+    if req.platform == "autohome":
+        new_dealer.autohome_dealer_id = int(req.platform_dealer_id)
+        new_dealer.autohome_name = req.name
+    elif req.platform == "dongchedi":
+        new_dealer.dongchedi_dealer_id = req.platform_dealer_id
+        new_dealer.dongchedi_name = req.name
+    elif req.platform == "yiche":
+        new_dealer.yiche_dealer_id = req.platform_dealer_id
+        new_dealer.yiche_name = req.name
+    db.add(new_dealer)
+    db.commit()
+    db.refresh(new_dealer)
+    return {"id": new_dealer.id, "name": new_dealer.name}
+
+
+@router.post("/dealers/bind")
+def bind_dealer(req: BindDealerRequest, db: Session = Depends(get_db)):
+    """将一个平台经销商 ID 绑定到已有的 unified dealer"""
+    dealer = db.query(Dealer).get(req.dealer_id)
+    if not dealer:
+        return {"error": "经销商不存在"}
+    if req.platform == "autohome":
+        dealer.autohome_dealer_id = int(req.platform_dealer_id)
+        if req.platform_name:
+            dealer.autohome_name = req.platform_name
+    elif req.platform == "dongchedi":
+        dealer.dongchedi_dealer_id = req.platform_dealer_id
+        if req.platform_name:
+            dealer.dongchedi_name = req.platform_name
+    elif req.platform == "yiche":
+        dealer.yiche_dealer_id = req.platform_dealer_id
+        if req.platform_name:
+            dealer.yiche_name = req.platform_name
+    _update_dealer_match_status(dealer)
+    db.commit()
+    return {"id": dealer.id, "name": dealer.name, "match_status": dealer.match_status}
+
+
+def _update_dealer_match_status(dealer: Dealer):
+    """根据已有平台ID数量更新匹配状态（手动绑定场景）"""
+    count = sum([
+        bool(dealer.autohome_dealer_id),
+        bool(dealer.dongchedi_dealer_id),
+        bool(dealer.yiche_dealer_id),
+    ])
+    if count >= 2 and dealer.match_status == "unmatched":
+        dealer.match_status = "manual_matched"
+
+
 # ========== 采集任务 ==========
 
 @router.post("/crawl/start")
@@ -390,36 +544,25 @@ async def start_crawl(
     series_name: str,
     sources: str = "autohome,dongchedi,yiche",
     scope: str = "single",
-    phase: str = "all",
     db: Session = Depends(get_db),
 ):
-    """启动采集任务
+    """启动采集任务（采集+sync一起跑）
     sources: 逗号分隔的平台列表
-    scope: single=单车系, brand=整品牌, all=全部
-    phase: specs/dealers/prices/match/all
+    scope: single=单车系, all=全量
     """
     source_list = [s.strip() for s in sources.split(",") if s.strip()]
     task = CrawlTask(
         series_name=series_name,
         source=",".join(source_list),
         scope=scope,
-        phase=phase,
+        phase="all",
     )
     db.add(task)
     db.commit()
     db.refresh(task)
 
-    # 将旧 phase 参数映射为新 phases 列表
-    _phase_map = {
-        "all":    ["specs", "prices", "match"],
-        "sync":   ["specs", "prices"],
-        "specs":  ["specs"],
-        "prices": ["prices"],
-        "match":  ["match"],
-    }
-    phases = _phase_map.get(phase, ["specs", "prices", "match"])
-    asyncio.create_task(run_crawl(task.id, SessionLocal, phases))
-    return {"task_id": task.id, "message": f"已启动「{series_name}」采集任务 (phase={phase}, sources={','.join(source_list)})"}
+    asyncio.create_task(run_crawl(task.id, SessionLocal, source_list))
+    return {"task_id": task.id, "message": f"已启动「{series_name}」采集任务 (sources={','.join(source_list)})"}
 
 
 @router.get("/crawl/status/{task_id}")
@@ -502,6 +645,77 @@ def crawl_history(db: Session = Depends(get_db)):
     return result
 
 
+@router.get("/crawl/detail/{task_id}")
+def crawl_detail(task_id: int, db: Session = Depends(get_db)):
+    """任务详情：基本信息 + API调用日志 + 按平台汇总"""
+    task = db.query(CrawlTask).get(task_id)
+    if not task:
+        return {"error": "任务不存在"}
+    progress = None
+    if task.progress_detail:
+        try:
+            progress = json.loads(task.progress_detail)
+        except Exception:
+            pass
+
+    # API 调用日志
+    logs = db.query(ApiCallLog).filter(ApiCallLog.task_id == task_id)\
+        .order_by(ApiCallLog.created_at.desc()).limit(200).all()
+    api_logs = []
+    for log in logs:
+        api_logs.append({
+            "platform": log.platform,
+            "api_name": log.api_name,
+            "series_id": log.series_id,
+            "success": log.success,
+            "error_type": log.error_type,
+            "error_msg": log.error_msg,
+            "http_status": log.http_status,
+            "duration_ms": log.duration_ms,
+            "created_at": str(log.created_at) if log.created_at else None,
+        })
+
+    # 按平台汇总 API 调用
+    platform_summary = {}
+    for log in logs:
+        p = log.platform
+        if p not in platform_summary:
+            platform_summary[p] = {"total": 0, "success": 0, "failed": 0, "avg_ms": 0, "total_ms": 0}
+        platform_summary[p]["total"] += 1
+        if log.success:
+            platform_summary[p]["success"] += 1
+        else:
+            platform_summary[p]["failed"] += 1
+        if log.duration_ms:
+            platform_summary[p]["total_ms"] += log.duration_ms
+    for p, s in platform_summary.items():
+        s["avg_ms"] = round(s["total_ms"] / s["total"]) if s["total"] else 0
+        del s["total_ms"]
+
+    # 错误分类统计
+    error_types = {}
+    for log in logs:
+        if not log.success and log.error_type:
+            error_types[log.error_type] = error_types.get(log.error_type, 0) + 1
+
+    return {
+        "id": task.id,
+        "series_name": task.series_name,
+        "source": task.source,
+        "scope": task.scope,
+        "phase": task.phase,
+        "status": task.status,
+        "total": task.total,
+        "message": task.message,
+        "progress": progress,
+        "created_at": str(task.created_at) if task.created_at else None,
+        "finished_at": str(task.finished_at) if task.finished_at else None,
+        "platform_summary": platform_summary,
+        "error_types": error_types,
+        "api_logs": api_logs,
+    }
+
+
 @router.get("/crawl/breakers")
 def crawl_breakers():
     """查看各平台熔断器和限速器状态"""
@@ -516,6 +730,84 @@ def crawl_breakers():
         for name, l in _limiters.items()
     }
     return {"breakers": breakers, "limiters": limiters}
+
+
+@router.get("/crawl/anomaly")
+def crawl_anomaly(db: Session = Depends(get_db)):
+    """数据量异常检测：对比最近两次全量采集的每平台报价数，跌幅>30%标记为异常"""
+    tasks = db.query(CrawlTask).filter(
+        CrawlTask.scope == "all",
+        CrawlTask.status == "done",
+        CrawlTask.phase.in_(["all", "prices"]),
+    ).order_by(CrawlTask.id.desc()).limit(2).all()
+
+    if len(tasks) < 2:
+        return {"has_anomaly": False, "message": "历史数据不足，无法对比", "details": []}
+
+    latest, prev = tasks[0], tasks[1]
+
+    def get_source_counts(task_id):
+        rows = db.query(DealerPrice.source, func.count(DealerPrice.id)).filter(
+            DealerPrice.price_level == "dealer",
+        ).join(CrawlTask, CrawlTask.id == task_id).group_by(DealerPrice.source).all()
+        # 按 crawl_date 取当天数据
+        crawl_date = db.query(func.max(DealerPrice.crawl_date)).scalar()
+        if not crawl_date:
+            return {}
+        rows = db.query(DealerPrice.source, func.count(DealerPrice.id)).filter(
+            DealerPrice.price_level == "dealer",
+            DealerPrice.crawl_date == crawl_date,
+        ).group_by(DealerPrice.source).all()
+        return {source: cnt for source, cnt in rows}
+
+    latest_date = db.query(func.max(DealerPrice.crawl_date)).scalar()
+    prev_date = db.query(func.min(DealerPrice.crawl_date)).scalar()
+
+    # 取最近两天的数据对比
+    dates = db.query(DealerPrice.crawl_date).filter(
+        DealerPrice.price_level == "dealer"
+    ).distinct().order_by(DealerPrice.crawl_date.desc()).limit(2).all()
+    dates = [d[0] for d in dates]
+
+    if len(dates) < 2:
+        return {"has_anomaly": False, "message": "只有一天数据，无法对比", "details": []}
+
+    today_date, yesterday_date = dates[0], dates[1]
+
+    today_counts = dict(db.query(DealerPrice.source, func.count(DealerPrice.id)).filter(
+        DealerPrice.price_level == "dealer", DealerPrice.crawl_date == today_date,
+    ).group_by(DealerPrice.source).all())
+
+    yesterday_counts = dict(db.query(DealerPrice.source, func.count(DealerPrice.id)).filter(
+        DealerPrice.price_level == "dealer", DealerPrice.crawl_date == yesterday_date,
+    ).group_by(DealerPrice.source).all())
+
+    details = []
+    has_anomaly = False
+    for source in ["autohome", "dongchedi", "yiche"]:
+        today_cnt = today_counts.get(source, 0)
+        yest_cnt = yesterday_counts.get(source, 0)
+        if yest_cnt == 0:
+            drop_pct = 0
+        else:
+            drop_pct = round((yest_cnt - today_cnt) / yest_cnt * 100, 1)
+        is_anomaly = drop_pct > 30
+        if is_anomaly:
+            has_anomaly = True
+        details.append({
+            "source": source,
+            "today": today_cnt,
+            "yesterday": yest_cnt,
+            "drop_pct": drop_pct,
+            "is_anomaly": is_anomaly,
+        })
+
+    return {
+        "has_anomaly": has_anomaly,
+        "today_date": str(today_date),
+        "yesterday_date": str(yesterday_date),
+        "details": details,
+    }
 
 
 # ========== 报价查询（新表 dealer_price） ==========
@@ -592,8 +884,8 @@ def stats_overview(db: Session = Depends(get_db)):
     total_series = db.query(func.count(distinct(DealerPrice.series_id))).filter(dealer_filter).scalar() or 0
     total_dealers = db.query(func.count(distinct(DealerPrice.dealer_id))).filter(dealer_filter).scalar() or 0
 
-    # 城市数 - 从 dealer 表统计
-    total_cities = db.query(func.count(distinct(Dealer.city))).filter(Dealer.is_active == True).scalar() or 0
+    # 城市数 - 从 city 表统计
+    total_cities = db.query(func.count(City.id)).filter(City.is_active == True).scalar() or 0
     latest_date = db.query(func.max(DealerPrice.crawl_date)).scalar()
 
     # 按来源统计
@@ -626,6 +918,173 @@ def stats_overview(db: Session = Depends(get_db)):
         "source_stats": source_map,
         "ref_count": ref_count,
     }
+
+
+@router.get("/origin/stats")
+def origin_stats(task_id: int = None, db: Session = Depends(get_db)):
+    """原始数据层统计：每个平台的 spec/dealer/price 数量
+    task_id: 指定任务ID，为空时取最新完成的任务
+    """
+    # 确定 task_id
+    if not task_id:
+        latest = db.query(CrawlTask.id).filter(CrawlTask.status == "done")\
+            .order_by(CrawlTask.id.desc()).first()
+        task_id = latest[0] if latest else None
+
+    def _count(model, extra_filter=None):
+        q = db.query(func.count(model.id))
+        if task_id:
+            q = q.filter(model.task_id == task_id)
+        if extra_filter is not None:
+            q = q.filter(extra_filter)
+        return q.scalar() or 0
+
+    platforms = {
+        "autohome": {
+            "spec": _count(AhCarSpec, AhCarSpec.is_active == True),
+            "dealer": _count(AhDealer),
+            "price": _count(AhPrice),
+        },
+        "dongchedi": {
+            "spec": _count(DcdCarSpec, DcdCarSpec.is_active == True),
+            "dealer": _count(DcdDealer),
+            "price": _count(DcdPrice),
+        },
+        "yiche": {
+            "spec": _count(YcCarSpec, YcCarSpec.is_active == True),
+            "dealer": _count(YcDealer),
+            "price": _count(YcPrice),
+        },
+    }
+    # API 调用日志统计
+    api_q = db.query(func.count(ApiCallLog.id))
+    api_fail_q = db.query(func.count(ApiCallLog.id)).filter(ApiCallLog.success == False)
+    if task_id:
+        api_q = api_q.filter(ApiCallLog.task_id == task_id)
+        api_fail_q = api_fail_q.filter(ApiCallLog.task_id == task_id)
+    total_calls = api_q.scalar() or 0
+    failed_calls = api_fail_q.scalar() or 0
+    return {
+        "task_id": task_id,
+        "platforms": platforms,
+        "api_calls": {"total": total_calls, "failed": failed_calls},
+    }
+
+
+@router.get("/origin/detail")
+def origin_detail(
+    platform: str = "autohome",
+    tab: str = "spec",
+    task_id: int = None,
+    page: int = 1, size: int = 50,
+    db: Session = Depends(get_db),
+):
+    """原始数据层详情：按平台查看 spec/dealer/price 明细
+    task_id: 指定任务ID，为空时取最新完成的任务
+    """
+    if not task_id:
+        latest = db.query(CrawlTask.id).filter(CrawlTask.status == "done")\
+            .order_by(CrawlTask.id.desc()).first()
+        task_id = latest[0] if latest else None
+
+    offset = (page - 1) * size
+
+    def _apply_task_filter(q, model):
+        if task_id:
+            return q.filter(model.task_id == task_id)
+        return q
+
+    if platform == "autohome":
+        if tab == "spec":
+            total = _apply_task_filter(db.query(func.count(AhCarSpec.id)), AhCarSpec).scalar() or 0
+            q = db.query(AhCarSpec, CarSeries.name).outerjoin(CarSeries, AhCarSpec.series_id == CarSeries.id)
+            q = _apply_task_filter(q, AhCarSpec)
+            rows = q.order_by(AhCarSpec.id.desc()).offset(offset).limit(size).all()
+            return {"task_id": task_id, "total": total, "data": [
+                {"id": r[0].id, "task_id": r[0].task_id, "series_name": r[1], "ah_spec_id": r[0].ah_spec_id,
+                 "name": r[0].name, "guide_price": r[0].guide_price, "is_active": r[0].is_active}
+                for r in rows
+            ]}
+        elif tab == "dealer":
+            total = _apply_task_filter(db.query(func.count(AhDealer.id)), AhDealer).scalar() or 0
+            q = _apply_task_filter(db.query(AhDealer), AhDealer)
+            rows = q.order_by(AhDealer.id.desc()).offset(offset).limit(size).all()
+            return {"task_id": task_id, "total": total, "data": [
+                {"id": r.id, "task_id": r.task_id, "ah_dealer_id": r.ah_dealer_id, "name": r.name,
+                 "city": r.city, "province": r.province, "dealer_type": r.dealer_type}
+                for r in rows
+            ]}
+        else:  # price
+            total = _apply_task_filter(db.query(func.count(AhPrice.id)), AhPrice).scalar() or 0
+            q = _apply_task_filter(db.query(AhPrice), AhPrice)
+            rows = q.order_by(AhPrice.id.desc()).offset(offset).limit(size).all()
+            return {"task_id": task_id, "total": total, "data": [
+                {"id": r.id, "task_id": r.task_id, "crawl_date": str(r.crawl_date), "ah_spec_id": r.ah_spec_id,
+                 "ah_dealer_id": r.ah_dealer_id, "dealer_price": r.dealer_price,
+                 "guide_price": r.guide_price}
+                for r in rows
+            ]}
+
+    elif platform == "dongchedi":
+        if tab == "spec":
+            total = _apply_task_filter(db.query(func.count(DcdCarSpec.id)), DcdCarSpec).scalar() or 0
+            q = db.query(DcdCarSpec, CarSeries.name).outerjoin(CarSeries, DcdCarSpec.series_id == CarSeries.id)
+            q = _apply_task_filter(q, DcdCarSpec)
+            rows = q.order_by(DcdCarSpec.id.desc()).offset(offset).limit(size).all()
+            return {"task_id": task_id, "total": total, "data": [
+                {"id": r[0].id, "task_id": r[0].task_id, "series_name": r[1], "dcd_car_id": r[0].dcd_car_id,
+                 "name": r[0].name, "guide_price": r[0].guide_price, "is_active": r[0].is_active}
+                for r in rows
+            ]}
+        elif tab == "dealer":
+            total = _apply_task_filter(db.query(func.count(DcdDealer.id)), DcdDealer).scalar() or 0
+            q = _apply_task_filter(db.query(DcdDealer), DcdDealer)
+            rows = q.order_by(DcdDealer.id.desc()).offset(offset).limit(size).all()
+            return {"task_id": task_id, "total": total, "data": [
+                {"id": r.id, "task_id": r.task_id, "dcd_dealer_id": r.dcd_dealer_id, "name": r.name,
+                 "city": r.city, "province": r.province, "dealer_type": r.dealer_type}
+                for r in rows
+            ]}
+        else:
+            total = _apply_task_filter(db.query(func.count(DcdPrice.id)), DcdPrice).scalar() or 0
+            q = _apply_task_filter(db.query(DcdPrice), DcdPrice)
+            rows = q.order_by(DcdPrice.id.desc()).offset(offset).limit(size).all()
+            return {"task_id": task_id, "total": total, "data": [
+                {"id": r.id, "task_id": r.task_id, "crawl_date": str(r.crawl_date), "dcd_car_id": r.dcd_car_id,
+                 "dcd_dealer_id": r.dcd_dealer_id, "city_name": r.city_name,
+                 "price": r.price, "discount": r.discount}
+                for r in rows
+            ]}
+
+    else:  # yiche
+        if tab == "spec":
+            total = _apply_task_filter(db.query(func.count(YcCarSpec.id)), YcCarSpec).scalar() or 0
+            q = db.query(YcCarSpec, CarSeries.name).outerjoin(CarSeries, YcCarSpec.series_id == CarSeries.id)
+            q = _apply_task_filter(q, YcCarSpec)
+            rows = q.order_by(YcCarSpec.id.desc()).offset(offset).limit(size).all()
+            return {"task_id": task_id, "total": total, "data": [
+                {"id": r[0].id, "task_id": r[0].task_id, "series_name": r[1], "yc_car_id": r[0].yc_car_id,
+                 "name": r[0].name, "guide_price": r[0].guide_price, "is_active": r[0].is_active}
+                for r in rows
+            ]}
+        elif tab == "dealer":
+            total = _apply_task_filter(db.query(func.count(YcDealer.id)), YcDealer).scalar() or 0
+            q = _apply_task_filter(db.query(YcDealer), YcDealer)
+            rows = q.order_by(YcDealer.id.desc()).offset(offset).limit(size).all()
+            return {"task_id": task_id, "total": total, "data": [
+                {"id": r.id, "task_id": r.task_id, "yc_dealer_id": r.yc_dealer_id, "name": r.name,
+                 "city": r.city, "province": r.province, "dealer_type": r.dealer_type}
+                for r in rows
+            ]}
+        else:
+            total = _apply_task_filter(db.query(func.count(YcPrice.id)), YcPrice).scalar() or 0
+            q = _apply_task_filter(db.query(YcPrice), YcPrice)
+            rows = q.order_by(YcPrice.id.desc()).offset(offset).limit(size).all()
+            return {"task_id": task_id, "total": total, "data": [
+                {"id": r.id, "task_id": r.task_id, "crawl_date": str(r.crawl_date), "yc_car_id": r.yc_car_id,
+                 "yc_dealer_id": r.yc_dealer_id, "yc_city_id": r.yc_city_id, "price": r.price}
+                for r in rows
+            ]}
 
 
 @router.get("/stats/province")
@@ -762,23 +1221,21 @@ def stats_matrix_drill(
 def get_filters(db: Session = Depends(get_db)):
     """获取筛选项"""
     series = db.query(CarSeries.name).filter(CarSeries.is_active == True).all()
-    cities = db.query(distinct(Dealer.city)).filter(Dealer.is_active == True, Dealer.city != "").all()
     dates = db.query(distinct(DealerPrice.crawl_date)).order_by(DealerPrice.crawl_date.desc()).limit(30).all()
     sources = db.query(distinct(DealerPrice.source)).all()
-    # 省份→城市级联树
-    pc_rows = db.query(Dealer.province, Dealer.city)\
-        .filter(Dealer.is_active == True, Dealer.province != "", Dealer.city != "")\
-        .distinct().all()
+    # 省份→城市级联树（从 City 表构建，覆盖全部340城）
+    city_rows = db.query(City.province, City.name)\
+        .filter(City.is_active == True)\
+        .order_by(City.province, City.name).all()
     tree_map = {}
-    for prov, city in pc_rows:
-        tree_map.setdefault(prov, []).append(city)
+    for prov, name in city_rows:
+        tree_map.setdefault(prov, []).append(name)
     city_tree = [
-        {"value": prov, "label": prov, "children": [{"value": c, "label": c} for c in sorted(clist)]}
+        {"value": prov, "label": prov, "children": [{"value": c, "label": c} for c in clist]}
         for prov, clist in sorted(tree_map.items())
     ]
     return {
         "series": [s[0] for s in series],
-        "cities": [c[0] for c in cities],
         "city_tree": city_tree,
         "dates": [str(d[0]) for d in dates],
         "sources": [s[0] for s in sources],
@@ -931,7 +1388,7 @@ def risk_analysis(db: Session = Depends(get_db)):
     # 3. 数据覆盖缺口（各车系×平台的城市覆盖率）
     coverage_gaps = []
     try:
-        total_cities = db.query(func.count(MonitorCity.id)).filter(MonitorCity.is_active == True).scalar() or 1
+        total_cities = db.query(func.count(City.id)).filter(City.is_active == True).scalar() or 1
         sql = text("""
             SELECT cs.name, dp.source,
                    COUNT(DISTINCT d.city) as covered_cities
