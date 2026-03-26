@@ -646,15 +646,17 @@ def workbench_progress(db: Session = Depends(get_db)):
         for city_name, pid in pids_by_city:
             if not city_name or pid is None:
                 continue
+            if city_name not in city_pending:
+                city_pending[city_name] = 0
             if pid not in mapped_set:
-                city_pending[city_name] = city_pending.get(city_name, 0) + 1
+                city_pending[city_name] += 1
 
     _count_pending(AhDealer, "ah_dealer_id", ah_mapped)
     _count_pending(DcdDealer, "dcd_dealer_id", dcd_mapped)
     _count_pending(YcDealer, "yc_dealer_id", yc_mapped)
 
     result = [{"city": city, "pending": count} for city, count in city_pending.items()]
-    result.sort(key=lambda x: x["pending"], reverse=True)
+    result.sort(key=lambda x: (-x["pending"], x["city"]))
     return result
 
 
