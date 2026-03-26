@@ -1,9 +1,10 @@
 """
-采集任务主入口（ETL 重构版）
+采集任务主入口（ETL 重构版 - prepare/collect 分离）
 
-调度逻辑：
-1. 三平台全并行采集（每个平台内部 specs→prices 串行）
-2. sync 串行聚合（sync_specs → sync_dealers → sync_prices）
+两条独立流程：
+A. run_prepare: 数据准备（specs+dealers采集 → sync_specs + sync_dealers）
+B. run_collect: 报价采集（prices采集 → 轻量sync_dealers + sync_prices）
+C. run_crawl: 兼容入口，内部调用 run_collect
 """
 import json
 import asyncio
@@ -56,33 +57,29 @@ def _update_task_progress(db_factory, task_id: int, message: str,
         db.close()
 
 
-async def run_crawl(task_id: int, db_factory, sources: list[str] = None):
-    """采集任务主入口：全并行采集 + sync 聚合"""
-    if sources is None:
-        sources = ["autohome", "dongchedi", "yiche"]
-
+def _build_scrapers(db_factory, task_id: int, sources: list[str]):
+    """根据 sources 列表构建 scraper 实例"""
     scraper_map = {
         "autohome": AutohomeScraper,
         "dongchedi": DongchediScraper,
         "yiche": YicheScraper,
     }
-    active_scrapers = [scraper_map[s] for s in sources if s in scraper_map]
-    if not active_scrapers:
-        active_scrapers = [AutohomeScraper, DongchediScraper, YicheScraper]
+    classes = [scraper_map[s] for s in sources if s in scraper_map]
+    if not classes:
+        classes = [AutohomeScraper, DongchediScraper, YicheScraper]
+    return [Cls(db_factory, task_id) for Cls in classes]
 
-    reset_all()
 
-    # 读取任务信息
+async def run_prepare(task_id: int, db_factory, sources: list[str] = None):
+    """数据准备流程：采集 specs + dealers → sync_specs + sync_dealers"""
     db = db_factory()
     try:
         task = db.query(CrawlTask).get(task_id)
         if not task:
-            logger.error(f"任务 {task_id} 不存在")
             return
         task.status = "running"
-        task.message = "正在准备采集..."
+        task.message = "正在准备数据..."
         db.commit()
-
         series_list = _get_series_list(task, db)
         if not series_list:
             task.status = "error"
@@ -91,121 +88,168 @@ async def run_crawl(task_id: int, db_factory, sources: list[str] = None):
             db.commit()
             return
 
-        # 采集前自动补全缺失平台ID
+        # 自动补全缺失平台ID
         missing = [s for s in series_list
                    if not s.autohome_id or not s.dongchedi_id or not s.yiche_slug]
         if missing:
-            task.message = f"正在补全 {len(missing)} 个车系平台ID..."
-            db.commit()
+            _update_task_progress(db_factory, task_id, f"正在补全 {len(missing)} 个车系平台ID...")
             try:
                 from app.scrapers.search import discover_all_platform_ids
                 await discover_all_platform_ids(db, force=False)
             except Exception as e:
-                logger.warning(f"[采集前] 自动补全平台ID失败: {e}")
+                logger.warning(f"[run_prepare] 自动补全平台ID失败: {e}")
     finally:
         db.close()
 
-    series_ids = [s.id for s in series_list]
-
-    # Phase 1+2: 平台并行采集（每个平台内部 specs→prices 串行）
-    platform_label = {
-        "AutohomeScraper": "汽车之家",
-        "DongchediScraper": "懂车帝",
-        "YicheScraper": "易车网",
-    }
-    active_names = [platform_label.get(S.__name__, S.__name__) for S in active_scrapers]
-    _update_task_progress(db_factory, task_id, f"[采集] {'、'.join(active_names)} 采集中...")
-    scrapers = [ScraperCls(db_factory, task_id) for ScraperCls in active_scrapers]
-    results = await asyncio.gather(
-        *[s.run(series_list) for s in scrapers],
-        return_exceptions=True,
-    )
-
-    # 汇总采集结果
-    platform_totals = {}
-    platform_names = [s.__class__.__name__ for s in scrapers]
-    for i, r in enumerate(results):
-        name = platform_names[i]
-        if isinstance(r, Exception):
-            logger.error(f"[采集] {name} 异常: {r}")
-            platform_totals[name] = 0
-        else:
-            platform_totals[name] = r
-
-    crawl_total = sum(platform_totals.values())
-
-    # 查询各 origin 表实际入库数
-    origin_counts = _count_origin_tables(db_factory, task_id)
-
-    _update_task_progress(
-        db_factory, task_id,
-        f"[采集] 完成，开始同步聚合...",
-        total=crawl_total,
-        progress_detail={"crawl": platform_totals, "origin": origin_counts},
-    )
-
-    # Phase 3: Sync 串行聚合
-    from app.scrapers.sync import sync_specs, sync_dealers, sync_prices
-    crawl_date = _cn_today()
+    sources = sources or ["autohome", "dongchedi", "yiche"]
+    progress = {"origin": {}, "sync": {}}
+    reset_all()
 
     try:
-        _update_task_progress(db_factory, task_id, "[sync] 正在同步车型...")
+        # Step 1: 采集 specs + dealers（三平台并行）
+        _update_task_progress(db_factory, task_id, "[prepare] 采集车型+经销商中...")
+        scrapers = _build_scrapers(db_factory, task_id, sources)
+        tasks_list = [s.run(series_list, phases=["specs", "dealers"]) for s in scrapers]
+        await asyncio.gather(*tasks_list, return_exceptions=True)
+
+        progress["origin"] = _count_origin_tables(db_factory, task_id)
+
+        # Step 2: sync_specs
+        from app.scrapers.sync import sync_specs, sync_dealers
+        _update_task_progress(db_factory, task_id, "[prepare] 同步车型...")
+        series_ids = [s.id for s in series_list]
         spec_stats = sync_specs(db_factory, series_ids, task_id=task_id)
+        progress["sync"]["spec"] = spec_stats
 
-        _update_task_progress(db_factory, task_id, "[sync] 正在同步经销商...")
+        # Step 3: sync_dealers
+        _update_task_progress(db_factory, task_id, "[prepare] 同步经销商...")
         dealer_stats = sync_dealers(db_factory, task_id=task_id)
-        pending_count = dealer_stats.get("pending", 0)
-        # pending_dealers 列表不写入 progress_detail（太大），只记数量
         dealer_stats_clean = {k: v for k, v in dealer_stats.items() if k != "pending_dealers"}
+        progress["sync"]["dealer"] = dealer_stats_clean
 
-        _update_task_progress(db_factory, task_id, "[sync] 正在同步报价...")
-        price_stats = sync_prices(db_factory, crawl_date, task_id=task_id)
+        # 完成
+        db = db_factory()
+        try:
+            task = db.query(CrawlTask).get(task_id)
+            task.status = "done"
+            task.finished_at = _cn_now()
+            matched = dealer_stats.get("matched", 0) + dealer_stats.get("fuzzy_matched", 0)
+            pending = dealer_stats.get("pending", 0)
+            task.message = (
+                f"准备完成: {spec_stats.get('matched',0)+spec_stats.get('created',0)}车型, "
+                f"{matched}经销商已匹配, {pending}待人工处理"
+            )
+            task.progress_detail = json.dumps(progress, ensure_ascii=False, default=str)
+            db.commit()
+        finally:
+            db.close()
 
-        sync_detail = {
-            "spec": spec_stats,
-            "dealer": dealer_stats_clean,
-            "price": price_stats,
-        }
+        flush_api_logs(db_factory)
+        try:
+            cleanup_origin_tables(db_factory)
+        except Exception as e:
+            logger.warning(f"[cleanup] 清理过期数据失败: {e}")
+
     except Exception as e:
-        logger.error(f"[sync] 聚合失败: {e}")
-        sync_detail = {"error": str(e)}
+        logger.error(f"[run_prepare] task#{task_id} 失败: {e}")
+        db = db_factory()
+        try:
+            task = db.query(CrawlTask).get(task_id)
+            if task:
+                task.status = "error"
+                task.message = str(e)[:500]
+                task.finished_at = _cn_now()
+                db.commit()
+        finally:
+            db.close()
 
-    # 查询统一表最终数
-    unified_counts = _count_unified_tables(db_factory)
 
-    # 完成
+async def run_collect(task_id: int, db_factory, sources: list[str] = None):
+    """报价采集流程：只采 prices → 轻量级 sync_dealers → sync_prices"""
     db = db_factory()
     try:
         task = db.query(CrawlTask).get(task_id)
-        if task:
-            task.status = "done"
-            synced = price_stats.get("synced", 0)
-            skipped = price_stats.get("skipped_spec", 0) + price_stats.get("skipped_dealer", 0)
-            task.total = synced
-            origin_total = origin_counts.get("ah_prices", 0) + origin_counts.get("dcd_prices", 0) + origin_counts.get("yc_prices", 0)
-            pending_info = f", {pending_count}待审核" if pending_count else ""
-            task.message = f"采集完成: 入库{origin_total}条, 同步{synced}条" + (f", 跳过{skipped}条" if skipped else "") + pending_info
+        if not task:
+            return
+        task.status = "running"
+        task.message = "正在采集报价..."
+        db.commit()
+        series_list = _get_series_list(task, db)
+        if not series_list:
+            task.status = "error"
+            task.message = f"未找到车系「{task.series_name}」"
             task.finished_at = _cn_now()
-            task.progress_detail = json.dumps(
-                {
-                    "crawl": platform_totals,
-                    "origin": origin_counts,
-                    "sync": sync_detail,
-                    "unified": unified_counts,
-                },
-                ensure_ascii=False,
-            )
             db.commit()
+            return
     finally:
         db.close()
 
-    # 刷写剩余 API 日志缓冲
-    flush_api_logs(db_factory)
-    # 清理过期 origin 数据
+    sources = sources or ["autohome", "dongchedi", "yiche"]
+    progress = {"origin": {}, "sync": {}}
+    reset_all()
+
     try:
-        cleanup_origin_tables(db_factory)
+        # Step 1: 只采集 prices
+        _update_task_progress(db_factory, task_id, "[collect] 采集报价中...")
+        scrapers = _build_scrapers(db_factory, task_id, sources)
+        tasks_list = [s.run(series_list, phases=["prices"]) for s in scrapers]
+        await asyncio.gather(*tasks_list, return_exceptions=True)
+
+        progress["origin"] = _count_origin_tables(db_factory, task_id)
+
+        # Step 2: 轻量级 sync_dealers（处理 prices 接口顺带写入的新经销商）
+        from app.scrapers.sync import sync_dealers, sync_prices
+        _update_task_progress(db_factory, task_id, "[collect] 同步经销商...")
+        dealer_stats = sync_dealers(db_factory, task_id=task_id)
+        dealer_stats_clean = {k: v for k, v in dealer_stats.items() if k != "pending_dealers"}
+        progress["sync"]["dealer"] = dealer_stats_clean
+
+        # Step 3: sync_prices
+        _update_task_progress(db_factory, task_id, "[collect] 同步报价...")
+        today = _cn_today()
+        price_stats = sync_prices(db_factory, today, task_id=task_id)
+        progress["sync"]["price"] = price_stats
+
+        # 完成
+        db = db_factory()
+        try:
+            task = db.query(CrawlTask).get(task_id)
+            task.status = "done"
+            task.finished_at = _cn_now()
+            skipped = price_stats.get("skipped_dealer", 0)
+            msg = f"采集完成: {price_stats.get('synced',0)}条报价"
+            if skipped > 0:
+                msg += f", {skipped}条因经销商未关联被跳过(建议去匹配工作台处理)"
+            task.message = msg
+            task.total = price_stats.get("synced", 0)
+            task.progress_detail = json.dumps(progress, ensure_ascii=False, default=str)
+            db.commit()
+        finally:
+            db.close()
+
+        flush_api_logs(db_factory)
+        try:
+            cleanup_origin_tables(db_factory)
+        except Exception as e:
+            logger.warning(f"[cleanup] 清理过期数据失败: {e}")
+
     except Exception as e:
-        logger.warning(f"[cleanup] 清理过期数据失败: {e}")
+        logger.error(f"[run_collect] task#{task_id} 失败: {e}")
+        db = db_factory()
+        try:
+            task = db.query(CrawlTask).get(task_id)
+            if task:
+                task.status = "error"
+                task.message = str(e)[:500]
+                task.finished_at = _cn_now()
+                db.commit()
+        finally:
+            db.close()
+
+
+async def run_crawl(task_id: int, db_factory, sources: list[str] = None):
+    """兼容入口，默认执行 run_collect"""
+    await run_collect(task_id, db_factory, sources)
 
 
 def _count_origin_tables(db_factory, task_id: int) -> dict:

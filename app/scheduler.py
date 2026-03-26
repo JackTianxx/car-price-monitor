@@ -12,7 +12,7 @@ from apscheduler.triggers.cron import CronTrigger
 
 from app.database import SessionLocal
 from app.models import CrawlTask
-from app.orchestrator import run_crawl
+from app.orchestrator import run_collect
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ async def scheduled_full_crawl():
             series_name="全量",
             source=",".join(sources),
             scope="all",
-            phase="all",
+            task_type="collect",
         )
         db.add(task)
         db.commit()
@@ -49,7 +49,7 @@ async def scheduled_full_crawl():
     finally:
         db.close()
 
-    asyncio.create_task(run_crawl(task_id, SessionLocal, sources))
+    asyncio.create_task(run_collect(task_id, SessionLocal, sources))
     logger.info(f"[定时任务] 已创建采集任务 task_id={task_id}")
 
 
