@@ -35,9 +35,15 @@ _BRAND_PATTERNS = [
     "广汽本田", "一汽大众", "北京现代", "长安马自达",
 ]
 _SUFFIX_PATTERNS = [
-    "4S店", "特约销售服务店", "专营店", "旗舰店", "销售服务有限公司",
+    # 营销等级前缀（在 4S店 之前匹配）
+    "白金级", "钻石级", "金牌级", "银牌级",
+    # 经销商类型后缀
+    "4S店", "厂家直营店", "直营店", "特约销售服务店", "专营店", "旗舰店",
+    # 公司名后缀（长模式在前，避免短模式先吃掉部分字符）
     "汽车销售服务有限公司", "汽车销售有限公司", "汽车服务有限公司",
-    "有限公司", "有限责任公司",
+    "销售服务有限公司", "有限责任公司", "有限公司",
+    # 残留尾缀
+    "汽车",
 ]
 
 
@@ -75,6 +81,9 @@ def parse_city_from_address(address: str) -> str | None:
 def extract_short_name(full_name: str) -> str:
     """从经销商全称中提取核心商号（用于模糊匹配）"""
     name = full_name.strip()
+    # 去除 4S- / 4s- 前缀（易车网特有）
+    if name.startswith(("4S-", "4s-")):
+        name = name[3:]
     for bp in _BRAND_PATTERNS:
         name = name.replace(bp, "")
     for city_name in _get_city_names():
