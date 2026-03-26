@@ -542,7 +542,10 @@
                             <el-checkbox label="yiche"><el-tag type="danger" size="small" effect="plain">易车网</el-tag></el-checkbox>
                         </el-checkbox-group>
                     </div>
-                    <div style="margin-left:auto">
+                    <div style="margin-left:auto;display:flex;gap:8px">
+                        <el-button type="warning" size="small" @click="startPrepare" :loading="crawl.loading">
+                            刷新基础数据
+                        </el-button>
                         <button class="crawl-btn-start" @click="startCrawl" :disabled="crawl.loading || (crawl.scope !== 'all' && !crawl.seriesName)">
                             {{ crawl.loading ? '采集中...' : '开始采集' }}
                         </button>
@@ -839,111 +842,83 @@
                     </div>
                 </div>
 
-                <!-- 待审核经销商 -->
-                <div class="card" v-if="pendingDealers.total > 0" style="margin-bottom:14px">
-                    <div class="card-title">
-                        <span>待审核经销商</span>
-                        <el-tag type="danger" size="small" effect="dark" style="margin-left:8px">{{ pendingDealers.total }}</el-tag>
-                    </div>
+                <!-- 经销商管理子Tab -->
+                <div class="verify-sub-tabs" style="margin-bottom:10px">
+                    <div class="verify-sub-tab" :class="{active: dealerTab === 'overview'}" @click="dealerTab = 'overview'">经销商总览</div>
+                    <div class="verify-sub-tab" :class="{active: dealerTab === 'workbench'}" @click="dealerTab = 'workbench'">匹配工作台</div>
+                </div>
+
+                <!-- 子视图: 匹配工作台 -->
+                <div v-if="dealerTab === 'workbench'">
                     <div class="filter-bar">
-                        <el-select v-model="pendingFilter.platform" placeholder="平台" clearable size="small" style="width:110px" @change="loadPendingDealers">
-                            <el-option label="汽车之家" value="autohome"></el-option>
-                            <el-option label="懂车帝" value="dongchedi"></el-option>
-                            <el-option label="易车网" value="yiche"></el-option>
-                        </el-select>
-                        <el-input v-model="pendingFilter.city" placeholder="城市" clearable size="small" style="width:120px"
-                                  @clear="loadPendingDealers" @keyup.enter="loadPendingDealers"></el-input>
-                        <el-button size="small" @click="loadPendingDealers">查询</el-button>
+                        <el-cascader v-model="wbCityPath" :options="filterCityTree" :props="{checkStrictly:true}" placeholder="选择城市" clearable size="small" filterable style="width:200px" @change="loadWorkbench"></el-cascader>
+                        <el-button type="primary" size="small" @click="loadWorkbench" :disabled="!wbCity">查询</el-button>
                     </div>
 
-                    <el-table :data="pendingDealers.data" stripe size="small" max-height="350">
-                        <el-table-column label="平台" width="80">
-                            <template #default="{row}">
-                                <el-tag :type="row.platform==='autohome'?'success':(row.platform==='dongchedi'?'warning':'danger')" size="small" effect="dark">
-                                    {{ {autohome:'家',dongchedi:'懂',yiche:'易'}[row.platform] }}
-                                </el-tag>
-                            </template>
-                        </el-table-column>
-                        <el-table-column prop="platform_dealer_id" label="平台ID" width="100" show-overflow-tooltip></el-table-column>
-                        <el-table-column prop="name" label="名称" min-width="200" show-overflow-tooltip></el-table-column>
-                        <el-table-column prop="short_name" label="简称" width="100" show-overflow-tooltip></el-table-column>
-                        <el-table-column prop="city" label="城市" width="70"></el-table-column>
-                        <el-table-column prop="province" label="省份" width="70"></el-table-column>
-                        <el-table-column label="操作" width="170" align="center">
-                            <template #default="{row}">
-                                <el-button type="primary" text size="small" @click="openCreateDialog(row)">创建新经销商</el-button>
-                                <el-button type="success" text size="small" @click="openBindDialog(row)">绑定已有</el-button>
-                            </template>
-                        </el-table-column>
-                    </el-table>
-
-                    <div class="pagination-wrap" v-if="pendingDealers.total > 50">
-                        <el-pagination
-                            v-model:current-page="pendingFilter.page"
-                            :page-size="50"
-                            :total="pendingDealers.total"
-                            layout="total, prev, pager, next"
-                            small
-                            @current-change="loadPendingDealers"></el-pagination>
+                    <div v-if="workbench.loaded" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px">
+                        <!-- 汽车之家列 -->
+                        <div class="card" style="margin:0">
+                            <div class="card-title"><el-tag type="success" size="small" effect="dark">汽车之家</el-tag> {{ workbench.origin_ah.filter(d=>!d.is_mapped&&!d.is_skipped).length }} 待处理</div>
+                            <div v-for="d in workbench.origin_ah.filter(d=>!d.is_mapped&&!d.is_skipped)" :key="d.platform_dealer_id" style="padding:6px 8px;border-bottom:1px solid var(--border);font-size:12px">
+                                <div style="font-weight:500">{{ d.name }}</div>
+                                <div style="color:var(--text-muted)">{{ d.short_name }} | {{ d.address || '无地址' }}</div>
+                                <div style="margin-top:4px">
+                                    <el-button type="primary" text size="small" @click="openLinkDialog('autohome', d)">关联</el-button>
+                                    <el-button type="success" text size="small" @click="createAndLink('autohome', d)">新建</el-button>
+                                    <el-button type="info" text size="small" @click="skipDealer('autohome', d.platform_dealer_id)">跳过</el-button>
+                                </div>
+                            </div>
+                            <div v-if="workbench.origin_ah.filter(d=>!d.is_mapped&&!d.is_skipped).length===0" style="text-align:center;padding:20px;color:#c0c4cc;font-size:12px">全部已处理</div>
+                        </div>
+                        <!-- 懂车帝列 -->
+                        <div class="card" style="margin:0">
+                            <div class="card-title"><el-tag type="warning" size="small" effect="dark">懂车帝</el-tag> {{ workbench.origin_dcd.filter(d=>!d.is_mapped&&!d.is_skipped).length }} 待处理</div>
+                            <div v-for="d in workbench.origin_dcd.filter(d=>!d.is_mapped&&!d.is_skipped)" :key="d.platform_dealer_id" style="padding:6px 8px;border-bottom:1px solid var(--border);font-size:12px">
+                                <div style="font-weight:500">{{ d.name }}</div>
+                                <div style="color:var(--text-muted)">{{ d.short_name }} | {{ d.address || '无地址' }}</div>
+                                <div style="margin-top:4px">
+                                    <el-button type="primary" text size="small" @click="openLinkDialog('dongchedi', d)">关联</el-button>
+                                    <el-button type="success" text size="small" @click="createAndLink('dongchedi', d)">新建</el-button>
+                                    <el-button type="info" text size="small" @click="skipDealer('dongchedi', d.platform_dealer_id)">跳过</el-button>
+                                </div>
+                            </div>
+                            <div v-if="workbench.origin_dcd.filter(d=>!d.is_mapped&&!d.is_skipped).length===0" style="text-align:center;padding:20px;color:#c0c4cc;font-size:12px">全部已处理</div>
+                        </div>
+                        <!-- 易车网列 -->
+                        <div class="card" style="margin:0">
+                            <div class="card-title"><el-tag type="danger" size="small" effect="dark">易车网</el-tag> {{ workbench.origin_yc.filter(d=>!d.is_mapped&&!d.is_skipped).length }} 待处理</div>
+                            <div v-for="d in workbench.origin_yc.filter(d=>!d.is_mapped&&!d.is_skipped)" :key="d.platform_dealer_id" style="padding:6px 8px;border-bottom:1px solid var(--border);font-size:12px">
+                                <div style="font-weight:500">{{ d.name }}</div>
+                                <div style="color:var(--text-muted)">{{ d.address || '无地址' }}</div>
+                                <div style="margin-top:4px">
+                                    <el-button type="primary" text size="small" @click="openLinkDialog('yiche', d)">关联</el-button>
+                                    <el-button type="success" text size="small" @click="createAndLink('yiche', d)">新建</el-button>
+                                    <el-button type="info" text size="small" @click="skipDealer('yiche', d.platform_dealer_id)">跳过</el-button>
+                                </div>
+                            </div>
+                            <div v-if="workbench.origin_yc.filter(d=>!d.is_mapped&&!d.is_skipped).length===0" style="text-align:center;padding:20px;color:#c0c4cc;font-size:12px">全部已处理</div>
+                        </div>
                     </div>
                 </div>
 
-                <!-- 创建新经销商弹窗 -->
-                <el-dialog v-model="showCreateDialog" title="创建新经销商并绑定" width="450px">
-                    <el-form label-width="70px" size="small">
-                        <el-form-item label="名称">
-                            <el-input v-model="createForm.name"></el-input>
-                        </el-form-item>
-                        <el-form-item label="省份">
-                            <el-input v-model="createForm.province"></el-input>
-                        </el-form-item>
-                        <el-form-item label="城市">
-                            <el-input v-model="createForm.city"></el-input>
-                        </el-form-item>
-                        <el-form-item label="类型">
-                            <el-input v-model="createForm.dealer_type"></el-input>
-                        </el-form-item>
-                        <el-form-item label="平台">
-                            <el-tag :type="createForm.platform==='autohome'?'success':(createForm.platform==='dongchedi'?'warning':'danger')" size="small">
-                                {{ {autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'}[createForm.platform] }}
-                            </el-tag>
-                            <span style="margin-left:8px;color:#909399">ID: {{ createForm.platform_dealer_id }}</span>
-                        </el-form-item>
-                    </el-form>
-                    <template #footer>
-                        <el-button size="small" @click="showCreateDialog=false">取消</el-button>
-                        <el-button type="primary" size="small" @click="doCreateAndBind">确认创建</el-button>
-                    </template>
-                </el-dialog>
-
-                <!-- 绑定已有经销商弹窗 -->
-                <el-dialog v-model="showBindDialog" title="绑定到已有经销商" width="600px">
-                    <div style="margin-bottom:10px">
-                        <span style="color:#909399">待绑定：</span>
-                        <el-tag :type="bindTarget.platform==='autohome'?'success':(bindTarget.platform==='dongchedi'?'warning':'danger')" size="small">
-                            {{ {autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'}[bindTarget.platform] }}
-                        </el-tag>
-                        <span style="margin-left:4px">{{ bindTarget.name }}</span>
+                <!-- 关联弹窗 -->
+                <el-dialog v-model="linkDialogVisible" title="关联到统一经销商" width="500px">
+                    <div style="margin-bottom:8px;font-size:12px;color:var(--text-secondary)">
+                        待关联: <el-tag :type="{autohome:'success',dongchedi:'warning',yiche:'danger'}[linkTarget.platform]" size="small">{{ linkTarget.name }}</el-tag>
                     </div>
-                    <el-input v-model="bindSearchKey" placeholder="搜索经销商名称" clearable size="small" style="margin-bottom:10px"
-                              @keyup.enter="searchBindCandidates"></el-input>
-                    <el-table :data="bindCandidates" stripe size="small" max-height="300">
-                        <el-table-column prop="name" label="名称" min-width="200" show-overflow-tooltip></el-table-column>
-                        <el-table-column prop="city" label="城市" width="70"></el-table-column>
-                        <el-table-column label="已有平台" width="100">
+                    <el-table :data="workbench.unified_dealers" stripe size="small" max-height="300">
+                        <el-table-column prop="name" label="名称" min-width="180" show-overflow-tooltip></el-table-column>
+                        <el-table-column prop="short_name" label="简称" width="80"></el-table-column>
+                        <el-table-column label="操作" width="70" align="center">
                             <template #default="{row}">
-                                <el-tag v-if="row.autohome_dealer_id" size="small" type="success" effect="dark" style="margin:1px">家</el-tag>
-                                <el-tag v-if="row.dongchedi_dealer_id" size="small" type="warning" effect="dark" style="margin:1px">懂</el-tag>
-                                <el-tag v-if="row.yiche_dealer_id" size="small" type="danger" effect="dark" style="margin:1px">易</el-tag>
-                            </template>
-                        </el-table-column>
-                        <el-table-column label="操作" width="80" align="center">
-                            <template #default="{row}">
-                                <el-button type="primary" text size="small" @click="doBindToExisting(row.id)">绑定</el-button>
+                                <el-button type="primary" text size="small" @click="doLink(row.id)">关联</el-button>
                             </template>
                         </el-table-column>
                     </el-table>
                 </el-dialog>
+
+                <!-- 经销商总览视图包裹 -->
+                <div v-if="dealerTab === 'overview'">
 
                 <!-- 经销商详情弹窗 -->
                 <el-dialog v-model="dealerDetailVisible" title="经销商详情" width="700px">
@@ -985,7 +960,7 @@
                                 </template>
                                 <div v-else style="text-align:center;padding:10px 0">
                                     <div style="color:#c0c4cc;font-size:12px;margin-bottom:6px">暂未关联此平台</div>
-                                    <el-button type="primary" text size="small" @click="dealerDetailVisible=false;openBindDialogForPlatform(dealerDetailData.id, p.key)">手动绑定</el-button>
+                                    <el-button type="primary" text size="small" @click="dealerDetailVisible=false;dealerTab='workbench'">去匹配工作台</el-button>
                                 </div>
                             </div>
                         </div>
@@ -1065,6 +1040,7 @@
                             @current-change="loadDealers"></el-pagination>
                     </div>
                 </div>
+                </div><!-- /dealerTab overview -->
             </el-tab-pane>
 
             <!-- ==================== Tab5: 数据核对 (重新设计) ==================== -->
@@ -1763,6 +1739,10 @@ const app = createApp({
                 } else {
                     ElementPlus.ElMessage.success(`已添加「${newSeries.name}」`);
                 }
+                if (data.prep_task_id) {
+                    startPolling(data.prep_task_id);
+                    ElementPlus.ElMessage.info('已自动启动数据准备任务');
+                }
                 showAddSeries.value = false;
                 resetNewSeries();
                 loadSeries();
@@ -1974,88 +1954,73 @@ const app = createApp({
             dealerDetailVisible.value = true;
         }
 
-        function openBindDialogForPlatform(dealerId, platform) {
-            pendingFilter.platform = platform;
-            pendingFilter.city = '';
-            loadPendingDealers();
-            ElementPlus.ElMessage.info(`请在待审核列表中找到要绑定的${({autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'})[platform]}经销商，点击"绑定已有"操作`);
+        // ========== 经销商匹配工作台 ==========
+        const dealerTab = ref('overview');
+        const wbCityPath = ref([]);
+        const wbCity = computed(() => wbCityPath.value.length === 2 ? wbCityPath.value[1] : '');
+        const workbench = reactive({ loaded: false, unified_dealers: [], origin_ah: [], origin_dcd: [], origin_yc: [] });
+        const linkDialogVisible = ref(false);
+        const linkTarget = reactive({ platform: '', platform_dealer_id: '', name: '' });
+
+        async function loadWorkbench() {
+            if (!wbCity.value) return;
+            const res = await fetch(`/api/dealers/workbench?city=${encodeURIComponent(wbCity.value)}`).then(r => r.json());
+            Object.assign(workbench, res, { loaded: true });
         }
 
-        // ========== 待审核经销商 ==========
-        const pendingDealers = reactive({ data: [], total: 0 });
-        const pendingFilter = reactive({ platform: '', city: '', page: 1 });
-        const showCreateDialog = ref(false);
-        const showBindDialog = ref(false);
-        const createForm = reactive({ name: '', province: '', city: '', dealer_type: '4S店', platform: '', platform_dealer_id: '' });
-        const bindTarget = reactive({ platform: '', platform_dealer_id: '', name: '' });
-        const bindSearchKey = ref('');
-        const bindCandidates = ref([]);
-
-        async function loadPendingDealers() {
-            const params = new URLSearchParams({ page: pendingFilter.page, page_size: 50 });
-            if (pendingFilter.platform) params.set('platform', pendingFilter.platform);
-            if (pendingFilter.city) params.set('city', pendingFilter.city);
-            const res = await fetch('/api/dealers/pending?' + params).then(r => r.json());
-            pendingDealers.data = res.items || [];
-            pendingDealers.total = res.total || 0;
+        function openLinkDialog(platform, originDealer) {
+            linkTarget.platform = platform;
+            linkTarget.platform_dealer_id = originDealer.platform_dealer_id;
+            linkTarget.name = originDealer.name;
+            linkDialogVisible.value = true;
         }
 
-        function openCreateDialog(row) {
-            Object.assign(createForm, {
-                name: row.name, province: row.province, city: row.city,
-                dealer_type: '4S店', platform: row.platform, platform_dealer_id: row.platform_dealer_id,
+        async function doLink(dealerId) {
+            const params = new URLSearchParams({
+                dealer_id: dealerId,
+                platform: linkTarget.platform,
+                platform_dealer_id: linkTarget.platform_dealer_id,
             });
-            showCreateDialog.value = true;
+            await fetch('/api/dealers/link?' + params, { method: 'POST' });
+            linkDialogVisible.value = false;
+            loadWorkbench();
+            ElementPlus.ElMessage.success('关联成功');
         }
 
-        async function doCreateAndBind() {
-            await fetch('/api/dealers/create-and-bind', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    name: createForm.name, province: createForm.province, city: createForm.city,
-                    dealer_type: createForm.dealer_type, platform: createForm.platform,
-                    platform_dealer_id: createForm.platform_dealer_id,
-                })
+        async function createAndLink(platform, originDealer) {
+            const params = new URLSearchParams({
+                platform: platform,
+                platform_dealer_id: originDealer.platform_dealer_id,
+                city: wbCity.value,
             });
-            showCreateDialog.value = false;
-            loadPendingDealers();
-            loadDealers();
-            loadDealerStats();
+            await fetch('/api/dealers/create-and-link?' + params, { method: 'POST' });
+            loadWorkbench();
+            ElementPlus.ElMessage.success('已创建并关联');
         }
 
-        function openBindDialog(row) {
-            Object.assign(bindTarget, { platform: row.platform, platform_dealer_id: row.platform_dealer_id, name: row.name });
-            bindSearchKey.value = '';
-            bindCandidates.value = [];
-            showBindDialog.value = true;
-            // 默认搜同城市的经销商
-            if (row.city) {
-                bindSearchKey.value = row.city;
-                searchBindCandidates();
+        async function skipDealer(platform, platformDealerId) {
+            const params = new URLSearchParams({ platform, platform_dealer_id: platformDealerId });
+            await fetch('/api/dealers/skip?' + params, { method: 'POST' });
+            loadWorkbench();
+        }
+
+        async function startPrepare() {
+            crawl.loading = true;
+            const params = new URLSearchParams({
+                series_name: crawl.seriesName || '全量',
+                sources: crawl.sources.join(','),
+                scope: crawl.scope,
+            });
+            try {
+                const res = await fetch('/api/crawl/prepare?' + params, { method: 'POST' }).then(r => r.json());
+                if (res.task_id) {
+                    startPolling(res.task_id);
+                    ElementPlus.ElMessage.success('数据准备任务已启动');
+                }
+            } catch (e) {
+                ElementPlus.ElMessage.error('启动失败');
             }
-        }
-
-        async function searchBindCandidates() {
-            if (!bindSearchKey.value) return;
-            const params = new URLSearchParams({ search: bindSearchKey.value, size: 50 });
-            const res = await fetch('/api/dealers?' + params).then(r => r.json());
-            bindCandidates.value = res.data || [];
-        }
-
-        async function doBindToExisting(dealerId) {
-            await fetch('/api/dealers/bind', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    dealer_id: dealerId, platform: bindTarget.platform,
-                    platform_dealer_id: bindTarget.platform_dealer_id, platform_name: bindTarget.name,
-                })
-            });
-            showBindDialog.value = false;
-            loadPendingDealers();
-            loadDealers();
-            loadDealerStats();
+            crawl.loading = false;
         }
 
         // ========== 数据核对 ==========
@@ -2162,7 +2127,7 @@ const app = createApp({
             if (name === 'overview') { loadOverview(); }
             else if (name === 'crawl') { loadCrawlHistory(); loadSchedule(); loadSeries(); }
             else if (name === 'specs') { loadSeries(); }
-            else if (name === 'dealers') { loadFilters(); loadDealers(); loadDealerStats(); loadPendingDealers(); }
+            else if (name === 'dealers') { loadFilters(); loadDealers(); loadDealerStats(); }
             else if (name === 'verify') { loadFilters(); loadMatrix(); }
         }
 
@@ -2188,8 +2153,8 @@ const app = createApp({
             crawl, crawlHistory, startCrawl, onScopeChange, statusTagType, loadCrawlHistory,
             phaseLabels, scraperKey, scraperLabel, scraperTagType, scraperColor,
             schedule, scheduleTimeStr, toggleSchedule, updateScheduleTime,
-            dealerFilter, dealers, dealerStats, loadDealers, loadDealerStats, unmatchDealer, dealerDetailVisible, dealerDetailData, openDealerDetail, openBindDialogForPlatform, deleteSeries,
-            pendingDealers, pendingFilter, loadPendingDealers, showCreateDialog, createForm, openCreateDialog, doCreateAndBind, showBindDialog, bindTarget, bindSearchKey, bindCandidates, openBindDialog, searchBindCandidates, doBindToExisting,
+            dealerFilter, dealers, dealerStats, loadDealers, loadDealerStats, unmatchDealer, dealerDetailVisible, dealerDetailData, openDealerDetail, deleteSeries,
+            dealerTab, wbCityPath, wbCity, workbench, linkDialogVisible, linkTarget, loadWorkbench, openLinkDialog, doLink, createAndLink, skipDealer, startPrepare,
             verifyTab, matrixDate, matrixData, matrixTotals, loadMatrix, drillDown, drillVisible, drillTitle, drillData, drillPage, drillSize, loadDrillPage,
             priceFilter, prices, loadPrices, filterSeries, filterCityTree, filterDates,
             onTabChange,
