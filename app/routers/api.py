@@ -22,6 +22,56 @@ from app.scheduler import get_schedule_status, toggle_scheduler, update_schedule
 router = APIRouter(prefix="/api")
 
 
+# ========== 辅助函数 ==========
+
+def _count_matched(db, platform, dtype, task_id):
+    """统计某平台某类型在指定任务中已匹配到统一表的数量"""
+    MATCH_MAP = {
+        ("autohome", "spec"): (AhCarSpec, "ah_spec_id", CarSpec, "autohome_spec_id"),
+        ("autohome", "dealer"): (AhDealer, "ah_dealer_id", Dealer, "autohome_dealer_id"),
+        ("dongchedi", "spec"): (DcdCarSpec, "dcd_spec_id", CarSpec, "dongchedi_car_id"),
+        ("dongchedi", "dealer"): (DcdDealer, "dcd_dealer_id", Dealer, "dongchedi_dealer_id"),
+        ("yiche", "spec"): (YcCarSpec, "yc_spec_id", CarSpec, "yiche_car_id"),
+        ("yiche", "dealer"): (YcDealer, "yc_dealer_id", Dealer, "yiche_dealer_id"),
+    }
+    mapping = MATCH_MAP.get((platform, dtype))
+    if not mapping:
+        return 0
+    origin_model, origin_id_field, unified_model, unified_id_field = mapping
+    origin_ids = db.query(getattr(origin_model, origin_id_field)) \
+        .filter(origin_model.task_id == task_id).subquery()
+    return db.query(func.count()).select_from(unified_model) \
+        .filter(getattr(unified_model, unified_id_field).in_(origin_ids)).scalar() or 0
+
+
+def _reverse_match_spec(db, platform, row):
+    field_map = {"autohome": "autohome_spec_id", "dongchedi": "dongchedi_car_id", "yiche": "yiche_car_id"}
+    plat_id_fields = {"autohome": "ah_spec_id", "dongchedi": "dcd_spec_id", "yiche": "yc_spec_id"}
+    pid_field = plat_id_fields.get(platform)
+    if not pid_field or not hasattr(row, pid_field):
+        return None
+    pid = getattr(row, pid_field, None)
+    if not pid:
+        return None
+    unified_field = field_map.get(platform)
+    spec = db.query(CarSpec.id).filter(getattr(CarSpec, unified_field) == pid).first()
+    return spec[0] if spec else None
+
+
+def _reverse_match_dealer(db, platform, row):
+    field_map = {"autohome": "autohome_dealer_id", "dongchedi": "dongchedi_dealer_id", "yiche": "yiche_dealer_id"}
+    plat_id_fields = {"autohome": "ah_dealer_id", "dongchedi": "dcd_dealer_id", "yiche": "yc_dealer_id"}
+    pid_field = plat_id_fields.get(platform)
+    if not pid_field or not hasattr(row, pid_field):
+        return None
+    pid = getattr(row, pid_field, None)
+    if not pid:
+        return None
+    unified_field = field_map.get(platform)
+    dealer = db.query(Dealer.id).filter(getattr(Dealer, unified_field) == str(pid)).first()
+    return dealer[0] if dealer else None
+
+
 # ========== 车系管理 ==========
 
 @router.get("/series")
@@ -859,6 +909,207 @@ def crawl_history(db: Session = Depends(get_db)):
     return result
 
 
+def _build_city_quality(db: Session, task_id: int) -> list:
+    """城市采集质量：合并三平台采集量 + 失败次数，只返回有问题的城市"""
+    from sqlalchemy import func
+    from collections import defaultdict
+
+    # ---- 1. 三平台采集量（同 city_coverage）----
+    ah_rows = db.query(City.name, func.count().label("cnt")).join(
+        AhPrice, AhPrice.ah_city_id == City.ah_city_id
+    ).filter(AhPrice.task_id == task_id).group_by(City.name).all()
+    ah_cnt = {r.name: r.cnt for r in ah_rows}
+
+    dcd_rows = db.query(DcdPrice.city_name, func.count().label("cnt")).filter(
+        DcdPrice.task_id == task_id
+    ).group_by(DcdPrice.city_name).all()
+    dcd_cnt = {r.city_name: r.cnt for r in dcd_rows}
+
+    yc_rows = db.query(City.name, func.count().label("cnt")).join(
+        YcPrice, YcPrice.yc_city_id == City.yiche_city_id
+    ).filter(YcPrice.task_id == task_id).group_by(City.name).all()
+    yc_cnt = {r.name: r.cnt for r in yc_rows}
+
+    # ---- 2. 失败次数（prices 接口，从 api_call_log + request_params 解析城市）----
+    # api_call_log 里 request_params 是 JSON，含 cityId（AH）或 city_name/cityId 等
+    # 用 failure_analysis 的 by_city 结果更简单：重用 _build_failure_analysis 的城市维度
+    fail_logs = db.query(ApiCallLog).filter(
+        ApiCallLog.task_id == task_id,
+        ApiCallLog.success == False,
+        ApiCallLog.api_name == "prices",
+    ).all()
+    # 解析城市名（AH 用 cityId 反查，DCD/YC 用 city_name 字段）
+    all_cities_db = {c.ah_city_id: c.name for c in db.query(City).all()}
+    # platform→city→fail_count
+    fail_by_city: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for log in fail_logs:
+        try:
+            params = json.loads(log.request_params or "{}")
+        except Exception:
+            params = {}
+        city_name = None
+        if log.platform == "autohome":
+            cid = params.get("cityId")
+            city_name = all_cities_db.get(int(cid)) if cid else None
+        elif log.platform == "dongchedi":
+            city_name = params.get("city_name") or params.get("cityName")
+        elif log.platform == "yiche":
+            # yc request_params 有 cityId，但 yiche_city_id→name 需要查
+            cid = params.get("cityId")
+            if cid:
+                matched = db.query(City.name).filter(City.yiche_city_id == int(cid)).first()
+                city_name = matched.name if matched else None
+        if city_name:
+            plat_key = {"autohome": "ah", "dongchedi": "dcd", "yiche": "yc"}.get(log.platform)
+            if plat_key:
+                fail_by_city[city_name][plat_key] += 1
+
+    # ---- 3. 合并，只保留有问题的城市 ----
+    all_cities = set(ah_cnt) | set(dcd_cnt) | set(yc_cnt) | set(fail_by_city)
+    result = []
+    for city in all_cities:
+        a, d, y = ah_cnt.get(city, 0), dcd_cnt.get(city, 0), yc_cnt.get(city, 0)
+        fa = fail_by_city[city].get("ah", 0)
+        fd = fail_by_city[city].get("dcd", 0)
+        fy = fail_by_city[city].get("yc", 0)
+
+        counts = [c for c in (a, d, y) if c > 0]
+        max_cnt = max(counts) if counts else 0
+        # 标记数据偏少（<70%）
+        low_ah = bool(max_cnt and a < max_cnt * 0.7)
+        low_dcd = bool(max_cnt and d < max_cnt * 0.7)
+        low_yc = bool(max_cnt and y < max_cnt * 0.7)
+
+        has_issue = any([low_ah, low_dcd, low_yc, fa > 0, fd > 0, fy > 0])
+        if not has_issue:
+            continue
+
+        min_ratio = round(min(counts) / max_cnt * 100, 0) if max_cnt and len(counts) >= 2 else 100
+        result.append({
+            "city": city,
+            "ah": a, "dcd": d, "yc": y,
+            "fa": fa, "fd": fd, "fy": fy,
+            "low_ah": low_ah, "low_dcd": low_dcd, "low_yc": low_yc,
+            "min_ratio": min_ratio,
+            "total_fail": fa + fd + fy,
+        })
+
+    # 先按有无失败排，再按 min_ratio 升序
+    result.sort(key=lambda x: (-x["total_fail"], x["min_ratio"]))
+    return result
+
+
+def _build_failure_analysis(db: Session, task_id: int) -> dict:
+    """从 api_call_log 聚合失败分析报告"""
+    failed_logs = db.query(ApiCallLog).filter(
+        ApiCallLog.task_id == task_id,
+        ApiCallLog.success == False,
+        ApiCallLog.api_name == "prices",
+    ).all()
+
+    if not failed_logs:
+        return {"total_failed": 0, "by_city": [], "by_series": [], "by_platform": []}
+
+    # 预加载城市和车系名称映射
+    all_cities = db.query(City).all()
+    ah_city_map = {c.ah_city_id: c.name for c in all_cities if c.ah_city_id}
+    yiche_city_map = {c.yiche_city_id: c.name for c in all_cities if c.yiche_city_id}
+    series_map = {s.id: s.name for s in db.query(CarSeries).all()}
+
+    # 解析 request_params 提取 cityId
+    from collections import defaultdict
+    city_stats = defaultdict(lambda: {"total": 0, "failed": 0, "platforms": set(), "errors": defaultdict(int)})
+    series_stats = defaultdict(lambda: {"total": 0, "failed": 0, "platforms": set()})
+    platform_stats = defaultdict(lambda: {"total": 0, "failed": 0, "errors": defaultdict(int)})
+
+    # 先统计全部 prices 请求的总量（成功+失败）
+    all_prices_logs = db.query(
+        ApiCallLog.platform,
+        ApiCallLog.series_id,
+        ApiCallLog.request_params,
+        ApiCallLog.success,
+        ApiCallLog.error_type,
+    ).filter(
+        ApiCallLog.task_id == task_id,
+        ApiCallLog.api_name == "prices",
+    ).all()
+
+    for log in all_prices_logs:
+        # 解析 city 标识（AH/YC 用 cityId，DCD 用 city 城市名）
+        city_name = None
+        if log.request_params:
+            try:
+                params = json.loads(log.request_params)
+                if "city" in params:
+                    # DCD: 直接存城市名
+                    city_name = params["city"]
+                elif "cityId" in params:
+                    city_id = int(params["cityId"])
+                    if log.platform == "autohome":
+                        city_name = ah_city_map.get(city_id)
+                    else:
+                        city_name = yiche_city_map.get(city_id)
+            except Exception:
+                pass
+        city_key = city_name or "未知"
+        series_name = series_map.get(log.series_id, f"ID:{log.series_id}")
+
+        city_stats[city_key]["total"] += 1
+        series_stats[series_name]["total"] += 1
+        platform_stats[log.platform]["total"] += 1
+
+        if not log.success:
+            city_stats[city_key]["failed"] += 1
+            city_stats[city_key]["platforms"].add(log.platform)
+            city_stats[city_key]["errors"][log.error_type or "unknown"] += 1
+            series_stats[series_name]["failed"] += 1
+            series_stats[series_name]["platforms"].add(log.platform)
+            platform_stats[log.platform]["failed"] += 1
+            platform_stats[log.platform]["errors"][log.error_type or "unknown"] += 1
+
+    # 按失败率排序，只返回有失败的
+    by_city = sorted([
+        {
+            "city": k,
+            "total": v["total"],
+            "failed": v["failed"],
+            "fail_rate": round(v["failed"] / v["total"] * 100, 1) if v["total"] else 0,
+            "platforms": sorted(v["platforms"]),
+            "errors": dict(v["errors"]),
+        }
+        for k, v in city_stats.items() if v["failed"] > 0
+    ], key=lambda x: x["failed"], reverse=True)
+
+    by_series = sorted([
+        {
+            "series": k,
+            "total": v["total"],
+            "failed": v["failed"],
+            "fail_rate": round(v["failed"] / v["total"] * 100, 1) if v["total"] else 0,
+            "platforms": sorted(v["platforms"]),
+        }
+        for k, v in series_stats.items() if v["failed"] > 0
+    ], key=lambda x: x["failed"], reverse=True)
+
+    by_platform = [
+        {
+            "platform": k,
+            "total": v["total"],
+            "failed": v["failed"],
+            "fail_rate": round(v["failed"] / v["total"] * 100, 1) if v["total"] else 0,
+            "errors": dict(v["errors"]),
+        }
+        for k, v in platform_stats.items() if v["failed"] > 0
+    ]
+
+    return {
+        "total_failed": len(failed_logs),
+        "by_city": by_city[:50],  # 前50个失败最多的城市
+        "by_series": by_series,
+        "by_platform": by_platform,
+    }
+
+
 @router.get("/crawl/detail/{task_id}")
 def crawl_detail(task_id: int, db: Session = Depends(get_db)):
     """任务详情：基本信息 + API调用日志 + 按平台汇总"""
@@ -891,6 +1142,7 @@ def crawl_detail(task_id: int, db: Session = Depends(get_db)):
             error_types[log.error_type] = error_types.get(log.error_type, 0) + 1
     for p, s in platform_summary.items():
         s["avg_ms"] = round(s["total_ms"] / s["total"]) if s["total"] else 0
+        s["fail_rate"] = round(s["failed"] / s["total"] * 100, 1) if s["total"] else 0
         del s["total_ms"]
 
     # API 调用日志（最近200条用于列表展示）
@@ -910,6 +1162,9 @@ def crawl_detail(task_id: int, db: Session = Depends(get_db)):
             "created_at": str(log.created_at) if log.created_at else None,
         })
 
+    # 城市采集质量：合并采集量 + 失败次数
+    city_quality = _build_city_quality(db, task_id)
+
     return {
         "id": task.id,
         "series_name": task.series_name,
@@ -924,8 +1179,7 @@ def crawl_detail(task_id: int, db: Session = Depends(get_db)):
         "created_at": str(task.created_at) if task.created_at else None,
         "finished_at": str(task.finished_at) if task.finished_at else None,
         "platform_summary": platform_summary,
-        "error_types": error_types,
-        "api_logs": api_logs,
+        "city_quality": city_quality,
     }
 
 
@@ -1708,3 +1962,310 @@ def risk_analysis(db: Session = Depends(get_db)):
         },
         "risks": risks,
     }
+
+
+# ========== 采集监控 ==========
+
+@router.get("/crawl/monitor/summary")
+def crawl_monitor_summary(task_id: int = None, db: Session = Depends(get_db)):
+    """最近一次（或指定）任务的监控指标"""
+    if not task_id:
+        task = db.query(CrawlTask).filter(CrawlTask.status == "done", CrawlTask.task_type == "full") \
+            .order_by(CrawlTask.id.desc()).first()
+        if not task:
+            return {"error": "无已完成任务"}
+        task_id = task.id
+    else:
+        task = db.query(CrawlTask).filter(CrawlTask.id == task_id).first()
+
+    # 各平台报价数
+    platform_counts = {}
+    for model, pname in [(AhPrice, "autohome"), (DcdPrice, "dongchedi"), (YcPrice, "yiche")]:
+        platform_counts[pname] = db.query(func.count(model.id)).filter(model.task_id == task_id).scalar() or 0
+    total_prices = sum(platform_counts.values())
+
+    # 耗时
+    duration_sec = None
+    if task and task.finished_at and task.created_at:
+        duration_sec = int((task.finished_at - task.created_at).total_seconds())
+
+    # 各平台成功率（从 api_call_log，只统计首次尝试）
+    platform_stats = {}
+    for pname in ["autohome", "dongchedi", "yiche"]:
+        total_req = db.query(func.count(ApiCallLog.id)) \
+            .filter(ApiCallLog.task_id == task_id, ApiCallLog.platform == pname, ApiCallLog.attempt_num == 1).scalar() or 0
+        failed_req = db.query(func.count(ApiCallLog.id)) \
+            .filter(ApiCallLog.task_id == task_id, ApiCallLog.platform == pname,
+                    ApiCallLog.attempt_num == 1, ApiCallLog.success == False).scalar() or 0
+        platform_stats[pname] = {"total": total_req, "failed": failed_req, "success": total_req - failed_req}
+    total_requests = sum(s["total"] for s in platform_stats.values())
+    total_failed = sum(s["failed"] for s in platform_stats.values())
+    success_rate = round((1 - total_failed / total_requests) * 100, 2) if total_requests > 0 else 100
+
+    # 经销商数
+    dealer_count = 0
+    for model in [AhDealer, DcdDealer, YcDealer]:
+        dealer_count += db.query(func.count(model.id)).filter(model.task_id == task_id).scalar() or 0
+
+    # 较上次变化
+    prev_task = db.query(CrawlTask).filter(
+        CrawlTask.status == "done", CrawlTask.task_type == "full", CrawlTask.id < task_id
+    ).order_by(CrawlTask.id.desc()).first()
+    prev_total = 0
+    if prev_task:
+        for model in [AhPrice, DcdPrice, YcPrice]:
+            prev_total += db.query(func.count(model.id)).filter(model.task_id == prev_task.id).scalar() or 0
+
+    return {
+        "task_id": task_id,
+        "total_prices": total_prices,
+        "price_delta": total_prices - prev_total if prev_task else None,
+        "duration_sec": duration_sec,
+        "success_rate": success_rate,
+        "dealer_count": dealer_count,
+        "platform_stats": platform_stats,
+        "platform_counts": platform_counts,
+    }
+
+
+@router.get("/crawl/monitor/city-failures")
+def crawl_city_failures(task_id: int, db: Session = Depends(get_db)):
+    """按城市聚合失败详情"""
+    rows = db.query(
+        ApiCallLog.city,
+        ApiCallLog.platform,
+        func.count(ApiCallLog.id).label("total"),
+        func.sum(case((ApiCallLog.success == False, 1), else_=0)).label("failed"),
+    ).filter(
+        ApiCallLog.task_id == task_id,
+        ApiCallLog.city.isnot(None),
+        ApiCallLog.attempt_num == 1,
+    ).group_by(ApiCallLog.city, ApiCallLog.platform).all()
+
+    error_rows = db.query(
+        ApiCallLog.city, ApiCallLog.platform, ApiCallLog.error_type,
+        func.count(ApiCallLog.id).label("cnt"),
+    ).filter(
+        ApiCallLog.task_id == task_id, ApiCallLog.city.isnot(None), ApiCallLog.success == False,
+    ).group_by(ApiCallLog.city, ApiCallLog.platform, ApiCallLog.error_type).all()
+
+    city_map = {}
+    for r in rows:
+        if r.city not in city_map:
+            city_map[r.city] = {"city": r.city, "platforms": {}, "total_failed": 0, "total_requests": 0}
+        city_map[r.city]["platforms"][r.platform] = {"total": r.total, "failed": r.failed}
+        city_map[r.city]["total_failed"] += r.failed
+        city_map[r.city]["total_requests"] += r.total
+
+    for r in error_rows:
+        if r.city in city_map:
+            plat = city_map[r.city]["platforms"].get(r.platform, {})
+            errors = plat.setdefault("errors", {})
+            errors[r.error_type] = r.cnt
+
+    failed_cities = [v for v in city_map.values() if v["total_failed"] > 0]
+    failed_cities.sort(key=lambda x: x["total_failed"], reverse=True)
+    total_all = sum(v["total_requests"] for v in city_map.values())
+    failed_all = sum(v["total_failed"] for v in city_map.values())
+
+    return {
+        "total_cities": len(city_map),
+        "failed_cities_count": len(failed_cities),
+        "total_requests": total_all,
+        "total_failed": failed_all,
+        "success_rate": round((1 - failed_all / total_all) * 100, 2) if total_all else 100,
+        "cities": failed_cities,
+    }
+
+
+@router.get("/crawl/monitor/request-log")
+def crawl_request_log(
+    task_id: int, city: str = "", platform: str = "",
+    status: str = "fail", page: int = 1, size: int = 20,
+    db: Session = Depends(get_db),
+):
+    """请求级日志（含重试链）"""
+    q = db.query(ApiCallLog).filter(ApiCallLog.task_id == task_id)
+    if city:
+        q = q.filter(ApiCallLog.city == city)
+    if platform:
+        q = q.filter(ApiCallLog.platform == platform)
+    if status == "fail":
+        q = q.filter(ApiCallLog.success == False)
+    q = q.filter(ApiCallLog.attempt_num == 1)
+    total = q.count()
+    main_logs = q.order_by(ApiCallLog.id.desc()).offset((page - 1) * size).limit(size).all()
+
+    result = []
+    for log in main_logs:
+        retries = []
+        if log.id:
+            retry_rows = db.query(ApiCallLog).filter(
+                ApiCallLog.parent_log_id == log.id
+            ).order_by(ApiCallLog.attempt_num).all()
+            retries = [{"attempt_num": r.attempt_num, "proxy_ip": r.proxy_ip,
+                        "error_type": r.error_type, "http_status": r.http_status,
+                        "success": r.success, "duration_ms": r.duration_ms} for r in retry_rows]
+
+        result.append({
+            "id": log.id, "platform": log.platform, "city": log.city,
+            "api_name": log.api_name,
+            "request_url_readable": log.request_url_readable,
+            "request_params": log.request_params,
+            "http_status": log.http_status, "success": log.success,
+            "error_type": log.error_type, "error_msg": log.error_msg,
+            "duration_ms": log.duration_ms, "proxy_ip": log.proxy_ip,
+            "response_body": (log.response_body or "")[:500],
+            "created_at": str(log.created_at) if log.created_at else None,
+            "retry_chain": [
+                {"attempt_num": 1, "proxy_ip": log.proxy_ip, "error_type": log.error_type,
+                 "http_status": log.http_status, "success": log.success, "duration_ms": log.duration_ms}
+            ] + retries,
+        })
+    return {"total": total, "page": page, "size": size, "items": result}
+
+
+@router.get("/crawl/monitor/trend")
+def crawl_monitor_trend(db: Session = Depends(get_db)):
+    """近10次full任务各平台报价量"""
+    tasks = db.query(CrawlTask).filter(
+        CrawlTask.status == "done", CrawlTask.task_type == "full"
+    ).order_by(CrawlTask.id.desc()).limit(10).all()
+
+    result = []
+    for t in reversed(tasks):
+        item = {"task_id": t.id, "crawl_date": str(t.created_at.date()) if t.created_at else ""}
+        for model, pname in [(AhPrice, "ah_count"), (DcdPrice, "dcd_count"), (YcPrice, "yc_count")]:
+            item[pname] = db.query(func.count(model.id)).filter(model.task_id == t.id).scalar() or 0
+        result.append(item)
+    return result
+
+
+# ========== 原始数据 ==========
+
+@router.get("/raw/summary")
+def raw_summary(task_id: int = None, db: Session = Depends(get_db)):
+    """原始数据9格汇总（3平台x3类型）"""
+    if not task_id:
+        task = db.query(CrawlTask).filter(CrawlTask.status == "done", CrawlTask.task_type == "full") \
+            .order_by(CrawlTask.id.desc()).first()
+        task_id = task.id if task else None
+    if not task_id:
+        return {"platforms": {}}
+
+    prev_task = db.query(CrawlTask).filter(
+        CrawlTask.status == "done", CrawlTask.task_type == "full", CrawlTask.id < task_id
+    ).order_by(CrawlTask.id.desc()).first()
+
+    recent_tasks = db.query(CrawlTask).filter(
+        CrawlTask.status == "done", CrawlTask.task_type == "full"
+    ).order_by(CrawlTask.id.desc()).limit(5).all()
+
+    PLATFORM_MAP = {
+        "autohome": {"spec": AhCarSpec, "dealer": AhDealer, "price": AhPrice},
+        "dongchedi": {"spec": DcdCarSpec, "dealer": DcdDealer, "price": DcdPrice},
+        "yiche": {"spec": YcCarSpec, "dealer": YcDealer, "price": YcPrice},
+    }
+
+    # 各平台价格字段映射
+    PRICE_FIELD_MAP = {
+        "autohome": ("dealer_price", "guide_price"),
+        "dongchedi": ("price", None),
+        "yiche": ("price", None),
+    }
+
+    result = {}
+    for pname, models in PLATFORM_MAP.items():
+        pdata = {}
+        for dtype, model in models.items():
+            count = db.query(func.count(model.id)).filter(model.task_id == task_id).scalar() or 0
+            matched_count = _count_matched(db, pname, dtype, task_id)
+            extra = {}
+            if dtype == "dealer" and hasattr(model, "city"):
+                extra["city_count"] = db.query(func.count(distinct(model.city))) \
+                    .filter(model.task_id == task_id).scalar() or 0
+            if dtype == "spec":
+                extra["series_count"] = db.query(func.count(distinct(model.series_id))) \
+                    .filter(model.task_id == task_id).scalar() or 0
+            if dtype == "price":
+                price_field_name, guide_field_name = PRICE_FIELD_MAP[pname]
+                price_col = getattr(model, price_field_name)
+                guide_col = getattr(model, guide_field_name) if guide_field_name and hasattr(model, guide_field_name) else None
+                stats = db.query(func.avg(price_col), func.min(price_col)) \
+                    .filter(model.task_id == task_id, price_col > 0).first()
+                if stats and stats[0]:
+                    extra["avg_price"] = round(float(stats[0]), 2)
+                    extra["min_price"] = round(float(stats[1]), 2)
+                if guide_col is not None:
+                    avg_discount = db.query(func.avg(guide_col - price_col)) \
+                        .filter(model.task_id == task_id, price_col > 0, guide_col > 0).scalar()
+                    if avg_discount:
+                        extra["avg_discount"] = round(float(avg_discount), 2)
+
+            prev_count = 0
+            if prev_task:
+                prev_count = db.query(func.count(model.id)).filter(model.task_id == prev_task.id).scalar() or 0
+
+            trend = []
+            for rt in reversed(recent_tasks):
+                trend.append(db.query(func.count(model.id)).filter(model.task_id == rt.id).scalar() or 0)
+
+            pdata[dtype] = {"count": count, "matched_count": matched_count,
+                           "delta": count - prev_count if prev_task else None, "trend": trend, **extra}
+        result[pname] = pdata
+    return {"task_id": task_id, "platforms": result}
+
+
+@router.get("/origin/list")
+def origin_list(
+    platform: str = "autohome", type: str = "price",
+    city: str = "", series_id: int = 0, crawl_date: str = "",
+    matched: str = "", page: int = 1, size: int = 50,
+    db: Session = Depends(get_db),
+):
+    """原始数据列表，支持多维过滤，返回匹配状态"""
+    MODEL_MAP = {
+        ("autohome", "spec"): AhCarSpec, ("autohome", "dealer"): AhDealer, ("autohome", "price"): AhPrice,
+        ("dongchedi", "spec"): DcdCarSpec, ("dongchedi", "dealer"): DcdDealer, ("dongchedi", "price"): DcdPrice,
+        ("yiche", "spec"): YcCarSpec, ("yiche", "dealer"): YcDealer, ("yiche", "price"): YcPrice,
+    }
+    model = MODEL_MAP.get((platform, type))
+    if not model:
+        return {"error": "invalid platform/type"}
+
+    if not crawl_date:
+        task = db.query(CrawlTask).filter(CrawlTask.status == "done", CrawlTask.task_type == "full") \
+            .order_by(CrawlTask.id.desc()).first()
+        task_id = task.id if task else 0
+    else:
+        task = db.query(CrawlTask).filter(
+            func.date(CrawlTask.created_at) == crawl_date, CrawlTask.status == "done"
+        ).order_by(CrawlTask.id.desc()).first()
+        task_id = task.id if task else 0
+
+    q = db.query(model).filter(model.task_id == task_id)
+    if city and hasattr(model, "city"):
+        q = q.filter(model.city == city)
+    if series_id and hasattr(model, "series_id"):
+        q = q.filter(model.series_id == series_id)
+
+    total = q.count()
+    rows = q.order_by(model.id.desc()).offset((page - 1) * size).limit(size).all()
+
+    items = []
+    for row in rows:
+        d = {c.name: getattr(row, c.name) for c in row.__table__.columns}
+        # Convert datetime/date to string for JSON
+        for k, v in d.items():
+            if hasattr(v, 'isoformat'):
+                d[k] = str(v)
+        d["matched_spec_id"] = _reverse_match_spec(db, platform, row)
+        d["matched_dealer_id"] = _reverse_match_dealer(db, platform, row)
+        items.append(d)
+
+    if matched == "true":
+        items = [i for i in items if i.get("matched_dealer_id") or i.get("matched_spec_id")]
+    elif matched == "false":
+        items = [i for i in items if not i.get("matched_dealer_id") and not i.get("matched_spec_id")]
+
+    return {"total": total, "page": page, "size": size, "task_id": task_id, "items": items}
