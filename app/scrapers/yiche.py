@@ -17,7 +17,7 @@ import httpx
 from app.models import CarSeries, YcCarSpec, City
 from app.scrapers.base import (
     safe_request, get_breaker, YICHE_HEADERS, YICHE_PC_CID,
-    YICHE_PC_ENCRYPT_KEY, _cn_today,
+    YICHE_PC_ENCRYPT_KEY, _cn_today, yiche_decrypt,
 )
 from app.scrapers.db_ops import (
     upsert_yc_spec, deactivate_yc_missing,
@@ -229,13 +229,17 @@ class YicheScraper:
                 )
 
                 count = 0
+                city_id_int = int(city_id)
                 for item in items:
                     if not item.get("dealer_id"):
                         continue
+                    # 过滤跨城推荐
+                    if item.get("dealer_city_id") and item["dealer_city_id"] != city_id_int:
+                        continue
                     upsert_yc_dealer(
                         db, self.task_id, str(item["dealer_id"]), item["dealer_name"],
-                        "", item.get("city_name", ""),  # 易车无省份
-                        "",  # 易车无dealer_type
+                        "", item.get("city_name", ""),
+                        "", address=item.get("address", ""),
                     )
                     count += 1
                 db.commit()
@@ -324,8 +328,12 @@ class YicheScraper:
 
                 today = _cn_today()
                 count = 0
+                city_id_int = int(city_id_str)
                 for item in items:
                     if not item.get("dealer_id") or not item.get("dealer_price"):
+                        continue
+                    # 过滤跨城推荐：dealerCityId 必须匹配请求城市
+                    if item.get("dealer_city_id") and item["dealer_city_id"] != city_id_int:
                         continue
                     try:
                         price_val = float(item["dealer_price"])
@@ -336,7 +344,7 @@ class YicheScraper:
                         db, self.task_id, str(item["dealer_id"]),
                         item.get("dealer_name", ""),
                         city.province, city.name,
-                        "4S店",
+                        "4S店", address=item.get("address", ""),
                     )
                     upsert_yc_price(
                         db, today, self.task_id, series.id,
@@ -390,13 +398,17 @@ class YicheScraper:
                     if not dl:
                         break
                     for d in dl:
+                        # 优先解密 fullName，失败则回退 vendorNameContainType
+                        name = yiche_decrypt(d.get("fullName", "")) or d.get("vendorNameContainType", d.get("name", ""))
+                        address = yiche_decrypt(d.get("address", ""))
                         results.append({
                             "dealer_id": d.get("id"),
-                            "dealer_name": d.get("vendorNameContainType",
-                                                  d.get("fullName", d.get("name", ""))),
+                            "dealer_name": name,
                             "dealer_price": d.get("carMinPrice"),
                             "favorable_price": d.get("favorablePrice"),
                             "city_name": d.get("dealerCityName", ""),
+                            "dealer_city_id": d.get("dealerCityId"),
+                            "address": address,
                         })
                     count = data["data"].get("count", 0)
                     if page * 20 >= count:

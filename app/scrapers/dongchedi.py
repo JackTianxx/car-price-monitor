@@ -164,7 +164,7 @@ class DongchediScraper:
     # ---------- Dealer 采集 ----------
 
     async def fetch_dealers(self, series: CarSeries, cities: list) -> int:
-        """按车系+城市采集经销商列表 → dcd_dealer"""
+        """按车系+城市采集经销商列表 → dcd_dealer（复用 car_dealer_list 接口）"""
         if not series.dongchedi_id:
             return 0
         db = self.db_factory()
@@ -173,22 +173,24 @@ class DongchediScraper:
                 DcdCarSpec.series_id == series.id,
                 DcdCarSpec.is_active == True,
             ).all()
-            car_ids = [s.dcd_car_id for s in car_specs if s.dcd_car_id]
         finally:
             db.close()
 
-        if not car_ids:
-            logger.info(f"[DCD dealers] {series.name}: 无车型ID，跳过")
+        if not car_specs:
+            logger.info(f"[DCD dealers] {series.name}: 无车型，跳过")
             return 0
 
-        tasks = [self._fetch_dealers_city(series, car_ids, city) for city in cities]
+        # 取第一个 car_id 即可（同车系经销商基本一致）
+        car_id = car_specs[0].dcd_car_id
+
+        tasks = [self._fetch_dealers_city(series, car_id, city) for city in cities]
         results = await asyncio.gather(*tasks, return_exceptions=True)
         total = sum(r for r in results if isinstance(r, int))
         logger.info(f"[DCD dealers] {series.name}: {total} 家经销商（{len(cities)} 城）")
         return total
 
-    async def _fetch_dealers_city(self, series: CarSeries, car_ids: list[int], city) -> int:
-        """单城市经销商采集"""
+    async def _fetch_dealers_city(self, series: CarSeries, car_id: int, city) -> int:
+        """单城市经销商采集（复用 car_dealer_list 接口，只存经销商不存报价）"""
         async with self.sem:
             if self.breaker.is_open:
                 self.breaker.record_skip()
@@ -196,7 +198,7 @@ class DongchediScraper:
             db = self.db_factory()
             start = _time.monotonic()
             try:
-                items, url, resp_text = await self._api_get_dealers(car_ids, city.dcd_city_name)
+                items, url, resp_text = await self._api_get_prices(car_id, city.dcd_city_name)
                 duration = int((_time.monotonic() - start) * 1000)
 
                 if items is None:
@@ -216,14 +218,23 @@ class DongchediScraper:
                 )
 
                 count = 0
+                seen = set()
                 for item in items:
-                    if not item.get("dealer_id"):
+                    # 过滤跨城推荐
+                    if item.get("is_cross_city"):
                         continue
+                    dealer_id = str(item.get("dealer_id") or item.get("dealer_id_v2", ""))
+                    if not dealer_id or dealer_id in seen:
+                        continue
+                    seen.add(dealer_id)
+                    address = item.get("address", "")
+                    real_city = parse_city_from_address(address) or city.dcd_city_name
                     upsert_dcd_dealer(
-                        db, self.task_id, item["dealer_id"], item["dealer_name"],
-                        item.get("province", ""), item.get("city", ""),
-                        item.get("dealer_type", "4S店"),
-                        address=item.get("address", ""),
+                        db, self.task_id, dealer_id,
+                        item.get("dealer_name", ""),
+                        city.province, real_city,
+                        item.get("dealer_type_name", "4S店"),
+                        address=address,
                     )
                     count += 1
                 db.commit()
@@ -309,6 +320,9 @@ class DongchediScraper:
                 today = _cn_today()
                 count = 0
                 for item in items:
+                    # 过滤跨城推荐（"售多地"/"售本省"）
+                    if item.get("is_cross_city"):
+                        continue
                     price_match = re.search(r'([\d.]+)', item.get("dealer_price", ""))
                     if not price_match:
                         continue
@@ -384,6 +398,9 @@ class DongchediScraper:
                     if not page_items:
                         break
                     for d in page_items:
+                        # 通过 label_list 判断是否本地经销商
+                        labels = {lb.get("text", "") for lb in (d.get("label_list") or [])}
+                        is_cross_city = "售多地" in labels or "售本省" in labels
                         dealers.append({
                             "dealer_id": d.get("dealer_id") or d.get("dealer_id_v2", ""),
                             "dealer_name": d.get("dealer_name", ""),
@@ -391,6 +408,7 @@ class DongchediScraper:
                             "discount_amt": d.get("discount_amt", ""),
                             "dealer_type_name": "4S店",
                             "address": d.get("address", ""),
+                            "is_cross_city": is_cross_city,
                         })
                     if len(page_items) < 50:
                         break
@@ -400,35 +418,3 @@ class DongchediScraper:
                     break
         return dealers, first_url, first_resp_text
 
-    async def _api_get_dealers(self, car_ids: list[int], city_name: str) -> tuple[list[dict] | None, str, str]:
-        """按车系(批量car_ids)+城市查经销商。返回 (经销商列表, url, resp_text)"""
-        car_ids_str = ",".join(str(cid) for cid in car_ids)
-        params = f"aid=1839&app_name=auto_web_pc&car_ids={car_ids_str}&city_name={city_name}"
-        url = f"https://www.dongchedi.com/motor/pc/car/series/car_dealer_price?{params}"
-        async with httpx.AsyncClient() as client:
-            resp = await safe_request(
-                client, url, DONGCHEDI_HEADERS,
-                timeout=15, max_retries=3, platform="dongchedi",
-            )
-        if resp is None:
-            return None, url, ""
-        resp_text = resp.text
-        try:
-            data = resp.json()
-        except Exception:
-            return None, url, resp_text
-        if data.get("status") != 0 or not data.get("data"):
-            return [], url, resp_text
-
-        dealers = []
-        dealer_list = data["data"] if isinstance(data["data"], list) else data["data"].get("dealer_list", [])
-        for d in dealer_list:
-            dealers.append({
-                "dealer_id": d.get("dealer_id"),
-                "dealer_name": d.get("dealer_name", ""),
-                "city": d.get("city_name", city_name),
-                "province": d.get("province_name", ""),
-                "dealer_type": d.get("dealer_type_name", "4S店"),
-                "address": d.get("address", ""),
-            })
-        return dealers, url, resp_text

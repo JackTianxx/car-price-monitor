@@ -343,6 +343,9 @@ class AutohomeScraper:
                 for item in items:
                     if not item.get("dealer_id"):
                         continue
+                    # 过滤跨城推荐：dealer所属cityId必须匹配请求城市
+                    if item.get("dealer_city_id") and item["dealer_city_id"] != city_id:
+                        continue
                     news_p = item.get("news_price", 0)
                     orig_p = item.get("original_price", 0)
                     if not news_p and not orig_p:
@@ -416,6 +419,7 @@ class AutohomeScraper:
                         "dealer_name": info.get("dealerName", ""),
                         "province": info.get("provinceName", ""),
                         "city": info.get("cityName", ""),
+                        "dealer_city_id": info.get("cityId"),
                         "dealer_type": info.get("kindStr", "4S店"),
                         "address": info.get("address", ""),
                         "news_price": news_price,
