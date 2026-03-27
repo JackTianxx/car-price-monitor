@@ -19,7 +19,7 @@ services:
       # PROXY_URL: 固定代理地址（隧道代理等），格式: http://user:pass@host:port
       - PROXY_URL=${PROXY_URL:-}
       # PROXY_API: 私密代理IP池API，返回text格式ip:port列表
-      - PROXY_API=${PROXY_API:-https://dps.kdlapi.com/api/getdps/?secret_id=omrzjz2x7lz9j44v52ks&signature=lt891oq7kfkw0gz21u08olyrt50iosci&num=200&format=text&sep=1&f_auth=1&generateType=1&dedup=1}
+      - PROXY_API=${PROXY_API:-https://dps.kdlapi.com/api/getdps/?secret_id=omrzjz2x7lz9j44v52ks&signature=lt891oq7kfkw0gz21u08olyrt50iosci&num=20&format=text&sep=1&f_auth=1&generateType=1&dedup=1}
     networks:
       - mysql-net
     restart: unless-stopped

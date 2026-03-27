@@ -54,7 +54,7 @@ _proxy_pool: list[str] = []
 _proxy_index = 0
 _proxy_lock = asyncio.Lock()
 _proxy_last_fetch = 0.0  # 上次拉取时间戳
-_PROXY_FETCH_INTERVAL = 30  # 每30秒最多拉取一次（IP池消耗快时能及时补充）
+_PROXY_FETCH_INTERVAL = 5  # 每5秒最多拉取一次（小批量+短时效IP需频繁补充）
 
 
 def _parse_proxy_line(line: str) -> str:
