@@ -1373,14 +1373,32 @@ def stats_overview(db: Session = Depends(get_db)):
     # 车型数
     total_specs = db.query(func.count(CarSpec.id)).scalar() or 0
 
+    # 覆盖城市数（最新日期有报价的城市）
+    covered_city_count = 0
+    if latest_date:
+        covered_city_count = db.query(func.count(distinct(Dealer.city))) \
+            .join(DealerPrice, DealerPrice.dealer_id == Dealer.id) \
+            .filter(DealerPrice.crawl_date == latest_date).scalar() or 0
+
+    # 三平台匹配率
+    all_dealers = db.query(func.count(Dealer.id)).scalar() or 0
+    three_plat = db.query(func.count(Dealer.id)).filter(
+        Dealer.autohome_dealer_id.isnot(None),
+        Dealer.dongchedi_dealer_id.isnot(None),
+        Dealer.yiche_dealer_id.isnot(None),
+    ).scalar() or 0
+    three_platform_match_rate = round(three_plat / all_dealers * 100, 1) if all_dealers else 0
+
     return {
         "total_records": total_records,
         "total_series": total_series,
         "total_dealers": total_dealer_count,
         "total_specs": total_specs,
         "total_cities": total_cities,
+        "covered_city_count": covered_city_count,
         "matched_dealers": matched_count,
         "match_rate": match_rate,
+        "three_platform_match_rate": three_platform_match_rate,
         "latest_date": str(latest_date) if latest_date else "暂无数据",
         "source_stats": source_map,
         "ref_count": ref_count,
@@ -2269,3 +2287,102 @@ def origin_list(
         items = [i for i in items if not i.get("matched_dealer_id") and not i.get("matched_spec_id")]
 
     return {"total": total, "page": page, "size": size, "task_id": task_id, "items": items}
+
+
+# ========== 报价查询 ==========
+
+@router.get("/prices")
+def price_list(
+    city: str = "", series_id: int = 0, source: str = "",
+    crawl_date: str = "", price_min: float = 0, price_max: float = 0,
+    page: int = 1, size: int = 50,
+    db: Session = Depends(get_db),
+):
+    q = db.query(DealerPrice, Dealer.city, Dealer.name.label("dealer_name")) \
+        .join(Dealer, DealerPrice.dealer_id == Dealer.id)
+
+    if not crawl_date:
+        latest = db.query(func.max(DealerPrice.crawl_date)).scalar()
+        crawl_date = str(latest) if latest else ""
+    if crawl_date:
+        q = q.filter(DealerPrice.crawl_date == crawl_date)
+    if city:
+        q = q.filter(Dealer.city == city)
+    if series_id:
+        q = q.filter(DealerPrice.series_id == series_id)
+    if source:
+        q = q.filter(DealerPrice.source == source)
+    if price_min > 0:
+        q = q.filter(DealerPrice.dealer_price >= price_min)
+    if price_max > 0:
+        q = q.filter(DealerPrice.dealer_price <= price_max)
+
+    total = q.count()
+    agg = q.with_entities(
+        func.avg(DealerPrice.dealer_price),
+        func.min(DealerPrice.dealer_price),
+        func.max(DealerPrice.dealer_price)
+    ).first()
+    summary = {
+        "total": total,
+        "avg_price": round(float(agg[0]), 2) if agg and agg[0] else 0,
+        "min_price": round(float(agg[1]), 2) if agg and agg[1] else 0,
+        "max_price": round(float(agg[2]), 2) if agg and agg[2] else 0,
+    }
+
+    rows = q.order_by(DealerPrice.id.desc()).offset((page - 1) * size).limit(size).all()
+    items = []
+    for dp, dp_city, dealer_name in rows:
+        spec = db.query(CarSpec).filter(CarSpec.id == dp.spec_id).first() if dp.spec_id else None
+        series = db.query(CarSeries).filter(CarSeries.id == dp.series_id).first() if dp.series_id else None
+        items.append({
+            "id": dp.id,
+            "city": dp_city,
+            "series_name": series.name if series else "",
+            "spec_name": spec.name if spec else "",
+            "dealer_name": dealer_name,
+            "dealer_id": dp.dealer_id,
+            "spec_id": dp.spec_id,
+            "price": dp.dealer_price,
+            "guide_price": spec.guide_price if spec else None,
+            "discount": round(spec.guide_price - dp.dealer_price, 2) if spec and spec.guide_price and dp.dealer_price else None,
+            "source": dp.source,
+            "crawl_date": str(dp.crawl_date),
+        })
+    return {"summary": summary, "page": page, "size": size, "items": items}
+
+
+@router.get("/prices/history")
+def price_history(spec_id: int, dealer_id: int, db: Session = Depends(get_db)):
+    """指定spec+dealer的历史报价"""
+    tasks = db.query(CrawlTask).filter(
+        CrawlTask.status == "done", CrawlTask.task_type == "full"
+    ).order_by(CrawlTask.id.desc()).limit(10).all()
+    result = []
+    for t in reversed(tasks):
+        prices = db.query(DealerPrice).filter(
+            DealerPrice.spec_id == spec_id,
+            DealerPrice.dealer_id == dealer_id,
+            DealerPrice.crawl_date == func.date(t.created_at),
+        ).all()
+        for p in prices:
+            result.append({
+                "crawl_date": str(p.crawl_date),
+                "task_id": t.id,
+                "source": p.source,
+                "price": p.dealer_price,
+            })
+    return result
+
+
+@router.get("/prices/cross-platform")
+def price_cross_platform(spec_id: int, city: str, db: Session = Depends(get_db)):
+    """同spec同城市三平台当前报价对比"""
+    latest = db.query(func.max(DealerPrice.crawl_date)).scalar()
+    if not latest:
+        return []
+    rows = db.query(DealerPrice, Dealer.name.label("dealer_name")) \
+        .join(Dealer, DealerPrice.dealer_id == Dealer.id) \
+        .filter(DealerPrice.spec_id == spec_id, DealerPrice.crawl_date == latest, Dealer.city == city).all()
+    return [{"source": dp.source, "dealer_name": dn, "price": dp.dealer_price, "crawl_date": str(dp.crawl_date)}
+            for dp, dn in rows]
