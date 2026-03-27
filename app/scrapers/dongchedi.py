@@ -220,17 +220,21 @@ class DongchediScraper:
 
                 count = 0
                 seen = set()
+                query_city = city.dcd_city_name
                 for item in items:
                     dealer_id = str(item.get("dealer_id") or item.get("dealer_id_v2", ""))
                     if not dealer_id or dealer_id in seen:
                         continue
                     seen.add(dealer_id)
                     address = item.get("address", "")
-                    real_city = parse_city_from_address(address) or city.dcd_city_name
+                    real_city = parse_city_from_address(address)
+                    # 跨城过滤：地址能解析出城市且不匹配查询城市 → 跳过
+                    if real_city and real_city != query_city:
+                        continue
                     upsert_dcd_dealer(
                         db, self.task_id, dealer_id,
                         item.get("dealer_name", ""),
-                        city.province, real_city,
+                        city.province, real_city or query_city,
                         item.get("dealer_type_name", "4S店"),
                         address=address,
                     )
@@ -345,15 +349,16 @@ class DongchediScraper:
                     if not dcd_dealer_id:
                         continue
 
-                    # 从 address 解析真实城市，回退到查询城市
+                    # 跨城过滤：地址能解析出城市且不匹配查询城市 → 跳过
                     address = item.get("address", "")
-                    real_city = parse_city_from_address(address) or city_name
-                    real_province = city.province  # 省份暂用查询城市的省
+                    real_city = parse_city_from_address(address)
+                    if real_city and real_city != city_name:
+                        continue
 
                     upsert_dcd_dealer(
                         db, self.task_id, dcd_dealer_id,
                         item.get("dealer_name", ""),
-                        real_province, real_city,
+                        city.province, real_city or city_name,
                         item.get("dealer_type_name", "4S店"),
                         address=address,
                     )
