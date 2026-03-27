@@ -221,9 +221,6 @@ class DongchediScraper:
                 count = 0
                 seen = set()
                 for item in items:
-                    # 过滤跨城推荐
-                    if item.get("is_cross_city"):
-                        continue
                     dealer_id = str(item.get("dealer_id") or item.get("dealer_id_v2", ""))
                     if not dealer_id or dealer_id in seen:
                         continue
@@ -337,9 +334,6 @@ class DongchediScraper:
                 today = _cn_today()
                 count = 0
                 for item in items:
-                    # 过滤跨城推荐（"售多地"/"售本省"）
-                    if item.get("is_cross_city"):
-                        continue
                     price_match = re.search(r'([\d.]+)', item.get("dealer_price", ""))
                     if not price_match:
                         continue
@@ -415,9 +409,6 @@ class DongchediScraper:
                     if not page_items:
                         break
                     for d in page_items:
-                        # 通过 label_list 判断是否本地经销商
-                        labels = {lb.get("text", "") for lb in (d.get("label_list") or [])}
-                        is_cross_city = "售多地" in labels or "售本省" in labels
                         dealers.append({
                             "dealer_id": d.get("dealer_id") or d.get("dealer_id_v2", ""),
                             "dealer_name": d.get("dealer_name", ""),
@@ -425,7 +416,6 @@ class DongchediScraper:
                             "discount_amt": d.get("discount_amt", ""),
                             "dealer_type_name": "4S店",
                             "address": d.get("address", ""),
-                            "is_cross_city": is_cross_city,
                         })
                     if len(page_items) < 50:
                         break
