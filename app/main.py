@@ -54,6 +54,17 @@ def _migrate_add_columns(eng):
         "ALTER TABLE dealer ADD COLUMN updated_at DATETIME DEFAULT NULL",
         # --- 2026-03-26: crawl_task 新增 task_type 字段 ---
         "ALTER TABLE crawl_task ADD COLUMN task_type VARCHAR(20) DEFAULT 'collect' COMMENT 'prepare=数据准备 collect=报价采集'",
+        # --- 2026-03-26: 易车地址支持 ---
+        "ALTER TABLE origin_yc_dealer ADD COLUMN address VARCHAR(500) COMMENT '经销商地址' AFTER dealer_type",
+        # --- 2026-03-27: DCD price 去重，唯一约束去掉 city_name（价格是经销商维度，跟查询城市无关）
+        "ALTER TABLE origin_dcd_price DROP INDEX uk_origin_dcd_price_task",
+        "ALTER TABLE origin_dcd_price ADD UNIQUE INDEX uk_origin_dcd_price_task (task_id, dcd_car_id, dcd_dealer_id)",
+        # --- 2026-03-27: api_call_log 新增采集监控字段 ---
+        "ALTER TABLE api_call_log ADD COLUMN city VARCHAR(32) DEFAULT NULL COMMENT '请求城市名'",
+        "ALTER TABLE api_call_log ADD COLUMN attempt_num TINYINT DEFAULT 1 COMMENT '第几次尝试(1/2/3)'",
+        "ALTER TABLE api_call_log ADD COLUMN parent_log_id BIGINT DEFAULT NULL COMMENT '重试关联的首次日志ID'",
+        "ALTER TABLE api_call_log ADD COLUMN proxy_ip VARCHAR(64) DEFAULT NULL COMMENT '代理IP(脱敏)'",
+        "CREATE INDEX ix_acl_city ON api_call_log(task_id, city)",
     ]
     with eng.connect() as conn:
         for sql in migrations:

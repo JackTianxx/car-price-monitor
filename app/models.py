@@ -277,7 +277,7 @@ class DcdPrice(Base):
     updated_at = Column(DateTime, default=_cn_now, onupdate=_cn_now)
 
     __table_args__ = (
-        UniqueConstraint("task_id", "dcd_car_id", "dcd_dealer_id", "city_name",
+        UniqueConstraint("task_id", "dcd_car_id", "dcd_dealer_id",
                          name="uk_origin_dcd_price_task"),
         Index("ix_origin_dcd_price_date_series", "crawl_date", "series_id"),
     )
@@ -315,6 +315,7 @@ class YcDealer(Base):
     province = Column(String(50), comment="省份")
     city = Column(String(50), comment="城市")
     dealer_type = Column(String(20), comment="类型")
+    address = Column(String(500), comment="经销商地址")
     task_id = Column(Integer, comment="最近采集任务ID")
     updated_at = Column(DateTime, default=_cn_now, onupdate=_cn_now)
 
@@ -366,6 +367,10 @@ class ApiCallLog(Base):
     error_type = Column(String(50), comment="错误分类：timeout/anti_crawl/auth_expired/server_error/parse_error/empty_data")
     error_msg = Column(String(500), comment="错误描述")
     duration_ms = Column(Integer, comment="请求耗时（毫秒）")
+    city            = Column(String(32), comment="请求城市名")
+    attempt_num     = Column(Integer, default=1, comment="第几次尝试(1/2/3)")
+    parent_log_id   = Column(BigInteger, comment="重试关联的首次日志ID")
+    proxy_ip        = Column(String(64), comment="代理IP(脱敏)")
     created_at = Column(DateTime, default=_cn_now)
 
     __table_args__ = (
