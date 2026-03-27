@@ -40,7 +40,52 @@ USER_AGENTS = [
 AUTOHOME_AUTH = os.getenv("AUTOHOME_AUTH", "Basic Y2FyLXBjLW5leHRqc3lJNndab292Om5HM2RsNU5uUHZZRA==")
 YICHE_PC_ENCRYPT_KEY = os.getenv("YICHE_SIGN_KEY", "19DDD1FBDFF065D3A4DA777D2D7A81EC")
 YICHE_PC_CID = os.getenv("YICHE_CID", "508")
+YICHE_AES_KEY = os.getenv("YICHE_AES_KEY", "20mk22w01y12ss1q")
 DONGCHEDI_AID = os.getenv("DONGCHEDI_AID", "1839")
+
+# 代理配置
+# PROXY_URL: 直接代理地址（http://ip:port 或 http://user:pass@host:port）
+# PROXY_API: 私密代理IP池API地址，返回 text 格式的 ip:port 列表
+PROXY_URL = os.getenv("PROXY_URL", "")
+PROXY_API = os.getenv("PROXY_API", "")
+
+# 私密代理IP池
+_proxy_pool: list[str] = []
+_proxy_index = 0
+_proxy_lock = asyncio.Lock()
+_proxy_last_fetch = 0.0  # 上次拉取时间戳
+_PROXY_FETCH_INTERVAL = 60  # 每60秒最多拉取一次
+
+
+async def _fetch_proxy_pool():
+    """从代理API拉取IP列表，填充池"""
+    global _proxy_pool, _proxy_index, _proxy_last_fetch
+    if not PROXY_API:
+        return
+    now = _time.time()
+    if now - _proxy_last_fetch < _PROXY_FETCH_INTERVAL and _proxy_pool:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            resp = await c.get(PROXY_API)
+            lines = [l.strip() for l in resp.text.strip().split("\n") if l.strip()]
+            if lines and ":" in lines[0]:
+                pool = []
+                for l in lines:
+                    parts = l.split(":")
+                    if len(parts) == 4:
+                        # ip:port:user:pass → http://user:pass@ip:port
+                        ip, port, user, pwd = parts
+                        pool.append(f"http://{user}:{pwd}@{ip}:{port}")
+                    else:
+                        # ip:port → http://ip:port
+                        pool.append(f"http://{l}")
+                _proxy_pool = pool
+                _proxy_index = 0
+                _proxy_last_fetch = now
+                logger.info(f"[代理池] 拉取 {len(_proxy_pool)} 个IP")
+    except Exception as e:
+        logger.warning(f"[代理池] 拉取失败: {e}")
 
 AUTOHOME_HEADERS = {
     "Accept": "application/json",
@@ -62,33 +107,12 @@ YICHE_HEADERS = {
     "x-platform": "pc",
 }
 
-# 省份ID列表（用于汽车之家整省查询）
-PROVINCES = [
-    (110000, "北京"), (120000, "天津"), (130000, "河北"), (140000, "山西"),
-    (150000, "内蒙古"), (210000, "辽宁"), (220000, "吉林"), (230000, "黑龙江"),
-    (310000, "上海"), (320000, "江苏"), (330000, "浙江"), (340000, "安徽"),
-    (350000, "福建"), (360000, "江西"), (370000, "山东"), (410000, "河南"),
-    (420000, "湖北"), (430000, "湖南"), (440000, "广东"), (450000, "广西"),
-    (460000, "海南"), (500000, "重庆"), (510000, "四川"), (520000, "贵州"),
-    (530000, "云南"), (610000, "陕西"), (620000, "甘肃"), (640000, "宁夏"),
-    (650000, "新疆"),
-]
-
-CITY_PROVINCE_MAP = {
-    "北京": "北京", "上海": "上海", "天津": "天津", "重庆": "重庆",
-    "广州": "广东", "深圳": "广东", "东莞": "广东", "佛山": "广东",
-    "成都": "四川", "杭州": "浙江", "武汉": "湖北", "南京": "江苏",
-    "苏州": "江苏", "西安": "陕西", "长沙": "湖南", "沈阳": "辽宁",
-    "大连": "辽宁", "青岛": "山东", "济南": "山东", "郑州": "河南",
-    "宁波": "浙江", "福州": "福建", "合肥": "安徽", "昆明": "云南",
-    "哈尔滨": "黑龙江", "长春": "吉林", "南宁": "广西", "太原": "山西",
-    "兰州": "甘肃", "石家庄": "河北",
-}
-
 
 # ========== 熔断器 ==========
 
 class CircuitBreaker:
+    """三态熔断器: closed → open → half_open → closed/open"""
+
     def __init__(self, name: str, fail_threshold: int = 10, recover_after: float = 300):
         self.name = name
         self.fail_threshold = fail_threshold
@@ -98,26 +122,51 @@ class CircuitBreaker:
         self.total_success = 0
         self.total_skipped = 0
         self._tripped_at: float | None = None
+        self._half_open = False
+
+    @property
+    def state(self) -> str:
+        if self._half_open:
+            return "half_open"
+        if self.consecutive_failures >= self.fail_threshold and self._tripped_at is not None:
+            if _time.monotonic() - self._tripped_at <= self.recover_after:
+                return "open"
+        return "closed"
 
     @property
     def is_open(self) -> bool:
-        if self.consecutive_failures < self.fail_threshold:
+        return self.state == "open"
+
+    def allow_request(self) -> bool:
+        """判断是否允许请求通过。half_open 时只放行一个探测请求"""
+        s = self.state
+        if s == "closed":
+            return True
+        if s == "open":
+            if _time.monotonic() - self._tripped_at > self.recover_after:
+                self._half_open = True
+                logger.info(f"[熔断] {self.name} 进入 half-open，放行探测请求")
+                return True
             return False
-        if self._tripped_at is None:
-            return False
-        if _time.monotonic() - self._tripped_at > self.recover_after:
-            return False
-        return True
+        # half_open: 已有探测请求在飞，后续请求仍拒绝
+        return False
 
     def record_success(self):
+        if self._half_open:
+            logger.info(f"[熔断] {self.name} half-open 探测成功，恢复 closed")
         self.consecutive_failures = 0
         self.total_success += 1
         self._tripped_at = None
+        self._half_open = False
 
     def record_failure(self):
         self.consecutive_failures += 1
         self.total_failures += 1
-        if self.consecutive_failures >= self.fail_threshold and self._tripped_at is None:
+        if self._half_open:
+            self._half_open = False
+            self._tripped_at = _time.monotonic()
+            logger.warning(f"[熔断] {self.name} half-open 探测失败，重新熔断 {self.recover_after}s")
+        elif self.consecutive_failures >= self.fail_threshold:
             self._tripped_at = _time.monotonic()
             logger.warning(f"[熔断] {self.name} 连续失败 {self.consecutive_failures} 次，熔断 {self.recover_after}s")
 
@@ -127,6 +176,7 @@ class CircuitBreaker:
     def stats(self) -> dict:
         return {
             "name": self.name,
+            "state": self.state,
             "success": self.total_success,
             "failures": self.total_failures,
             "skipped": self.total_skipped,
@@ -171,7 +221,9 @@ def get_breaker(platform: str) -> CircuitBreaker:
 
 def get_limiter(platform: str) -> AdaptiveRateLimiter:
     if platform not in _limiters:
-        _limiters[platform] = AdaptiveRateLimiter(platform, base_interval=0.15, max_interval=15.0)
+        # 有代理时降低基础间隔（每次换IP，单IP限速风险低）
+        base = 0.05 if (PROXY_URL or PROXY_API) else 0.15
+        _limiters[platform] = AdaptiveRateLimiter(platform, base_interval=base, max_interval=15.0)
     return _limiters[platform]
 
 
@@ -212,6 +264,20 @@ def _check_auth_error(platform: str, body: dict, url: str):
 
 # ========== HTTP 请求封装 ==========
 
+async def _get_proxy() -> str | None:
+    """获取代理地址：优先从IP池轮换，其次用固定PROXY_URL，否则直连"""
+    global _proxy_index
+    if PROXY_API:
+        async with _proxy_lock:
+            if not _proxy_pool or _proxy_index >= len(_proxy_pool):
+                await _fetch_proxy_pool()
+            if _proxy_pool:
+                proxy = _proxy_pool[_proxy_index % len(_proxy_pool)]
+                _proxy_index += 1
+                return proxy
+    return PROXY_URL or None
+
+
 async def safe_request(
     client: httpx.AsyncClient, url: str, headers: dict,
     timeout: int = 15, max_retries: int = 3, follow_redirects: bool = False,
@@ -221,7 +287,7 @@ async def safe_request(
     breaker = get_breaker(platform) if platform else None
     limiter = get_limiter(platform) if platform else None
 
-    if breaker and breaker.is_open:
+    if breaker and not breaker.allow_request():
         breaker.record_skip()
         return None
 
@@ -231,8 +297,15 @@ async def safe_request(
     headers = {**headers, "User-Agent": random.choice(USER_AGENTS)}
     for attempt in range(max_retries):
         try:
-            resp = await client.get(url, headers=headers, timeout=timeout,
-                                    follow_redirects=follow_redirects)
+            proxy = await _get_proxy()
+            # 有代理时每次重建 client 以获取新 IP
+            if proxy:
+                async with httpx.AsyncClient(proxy=proxy) as proxy_client:
+                    resp = await proxy_client.get(url, headers=headers, timeout=timeout,
+                                                   follow_redirects=follow_redirects)
+            else:
+                resp = await client.get(url, headers=headers, timeout=timeout,
+                                        follow_redirects=follow_redirects)
             if resp.status_code == 401:
                 logger.error(f"[认证失效] HTTP 401 @ {url}")
                 if breaker:
@@ -281,3 +354,32 @@ async def safe_request(
     if breaker:
         breaker.record_failure()
     return None
+
+
+# ========== 易车 AES 解密 ==========
+
+def yiche_decrypt(cipher_text: str) -> str:
+    """解密易车加密字段（fullName/address/telePhone）
+    AES-128-ECB, key=20mk22w01y12ss1q, URL-safe Base64
+    """
+    if not cipher_text:
+        return ""
+    try:
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from cryptography.hazmat.primitives import padding as sym_padding
+        import base64
+        # URL-safe Base64 → 标准 Base64
+        b64 = cipher_text.replace("-", "+").replace("_", "/")
+        missing = len(b64) % 4
+        if missing:
+            b64 += "=" * (4 - missing)
+        data = base64.b64decode(b64)
+        key = YICHE_AES_KEY.encode("utf-8")
+        cipher = Cipher(algorithms.AES(key), modes.ECB())
+        dec = cipher.decryptor()
+        padded = dec.update(data) + dec.finalize()
+        unpadder = sym_padding.PKCS7(128).unpadder()
+        result = unpadder.update(padded) + unpadder.finalize()
+        return result.decode("utf-8")
+    except Exception:
+        return ""
