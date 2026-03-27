@@ -340,30 +340,77 @@
         /* ===== History card clickable ===== */
         .history-card { cursor: pointer; }
 
-        /* ===== 工作台 v4 ===== */
+        /* ===== 工作台 V8 ===== */
         .wb-layout { display:flex; height: calc(100vh - 200px); min-height: 500px; }
-        .wb-city-nav { width:160px; border-right:1px solid var(--border); overflow-y:auto; flex-shrink:0; background:#fff; }
-        .wb-city-item { padding:8px 12px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; font-size:12px; border-bottom:1px solid #f0f0f0; }
+        .wb-city-nav { width:160px; border-right:1px solid var(--border); display:flex; flex-direction:column; flex-shrink:0; background:#fff; }
+        .wb-city-filter { padding:6px 8px; border-bottom:1px solid var(--border); display:flex; gap:4px; }
+        .wb-city-filter-btn { padding:2px 8px; border-radius:3px; font-size:10px; cursor:pointer; border:none; background:#edf2f7; color:#666; }
+        .wb-city-filter-btn.active { background:var(--accent); color:#fff; }
+        .wb-city-list { flex:1; overflow-y:auto; }
+        .wb-city-item { padding:7px 10px; margin:3px 4px; border-radius:6px; cursor:pointer; display:flex; align-items:center; justify-content:space-between; font-size:12px; }
         .wb-city-item:hover { background:var(--accent-light); }
         .wb-city-item.active { background:var(--accent); color:#fff; }
-        .wb-city-item.active .wb-badge { background:rgba(255,255,255,0.3); color:#fff; }
-        .wb-badge { padding:0 6px; border-radius:8px; font-size:10px; min-width:20px; text-align:center; }
-        .wb-badge.pending { background:#fed7d7; color:#e53e3e; }
-        .wb-badge.done { background:#c6f6d5; color:#38a169; }
-        .wb-content { flex:1; display:flex; flex-direction:column; overflow:hidden; }
-        .wb-top-bar { padding:8px 12px; background:#fff; border-bottom:2px solid var(--accent); font-size:12px; }
-        .wb-columns { flex:1; display:flex; overflow:hidden; }
-        .wb-column { flex:1; border-right:1px solid var(--border); padding:8px; overflow-y:auto; }
-        .wb-column:last-child { border-right:none; }
-        .wb-column-header { font-size:11px; font-weight:600; text-align:center; padding:4px; border-radius:4px; margin-bottom:6px; }
-        .wb-card { background:#fff; border:1px solid var(--border); border-radius:6px; padding:8px; margin-bottom:6px; cursor:pointer; font-size:11px; transition:all 0.15s; }
-        .wb-card:hover { border-color:var(--accent); }
-        .wb-card.active { border:2px solid var(--accent); }
-        .wb-card.matched { opacity:0.45; }
-        .wb-card .card-name { font-weight:600; margin-bottom:3px; }
-        .wb-card .card-addr { color:var(--text-muted); font-size:10px; }
-        .wb-card .card-status { font-size:10px; margin-top:3px; }
-        .wb-bottom-bar { padding:10px 12px; background:#fff; border-top:1px solid var(--border); display:flex; align-items:center; gap:8px; font-size:12px; flex-wrap:wrap; }
+        .wb-city-nums { display:flex; gap:4px; align-items:center; }
+        .wb-city-total { font-size:10px; color:#a0aec0; }
+        .wb-city-item.active .wb-city-total { color:rgba(255,255,255,0.6); }
+        .wb-city-pending { border-radius:8px; padding:0 6px; font-size:10px; font-weight:600; min-width:20px; text-align:center; }
+        .wb-city-pending.high { background:#fee2e2; color:#c53030; }
+        .wb-city-pending.mid { background:#fef3c7; color:#92400e; }
+        .wb-city-pending.done { background:#f0fff4; color:#48bb78; }
+        .wb-city-item.active .wb-city-pending { background:rgba(255,255,255,0.25); color:#fff; }
+        .wb-city-footer { padding:8px 10px; border-top:1px solid var(--border); font-size:10px; color:#a0aec0; text-align:center; }
+        .wb-main { flex:1; display:flex; flex-direction:column; overflow:hidden; }
+        .wb-topbar { padding:6px 12px; background:#fff; border-bottom:1px solid var(--border); display:flex; align-items:center; gap:6px; font-size:11px; flex-shrink:0; }
+        .wb-topbar-btn { padding:2px 8px; border-radius:3px; cursor:pointer; border:none; font-size:11px; background:#edf2f7; color:#666; }
+        .wb-topbar-btn.active { background:var(--accent); color:#fff; }
+        .wb-columns { flex:1; display:grid; grid-template-columns:1fr 1fr 1fr; gap:0; overflow:hidden; }
+        .wb-col { display:flex; flex-direction:column; overflow:hidden; }
+        .wb-col:not(:last-child) { border-right:1px solid var(--border); }
+        .wb-col-header { padding:6px 10px; text-align:center; font-size:11px; font-weight:600; flex-shrink:0; }
+        .wb-col-header.ah { background:linear-gradient(135deg,#f0fff4,#e6ffed); border-bottom:2px solid #48bb78; color:#276749; }
+        .wb-col-header.dcd { background:linear-gradient(135deg,#fffff0,#fefce8); border-bottom:2px solid #ed8936; color:#7b341e; }
+        .wb-col-header.yc { background:linear-gradient(135deg,#fff5f5,#fee2e2); border-bottom:2px solid #e53e3e; color:#742a2a; }
+        .wb-col-header.append-mode { background:#fff0d4 !important; border-bottom-color:#d97706 !important; color:#92400e !important; }
+        .wb-col-body { flex:1; overflow-y:auto; padding:8px; display:flex; flex-direction:column; gap:6px; }
+        .wb-col-body.append-mode { background:#fffbf0; }
+        .wb-card { background:#fff; border:1px solid var(--border); border-radius:8px; padding:10px 12px; cursor:pointer; transition:all 0.15s; position:relative; }
+        .wb-card:hover { box-shadow:var(--shadow-hover); }
+        .wb-card-name { font-size:12px; font-weight:600; color:var(--text-primary); margin-bottom:4px; }
+        .wb-card-field { font-size:10px; color:#718096; }
+        .wb-card-field .label { color:#a0aec0; margin-right:3px; }
+        .wb-card-tags { margin-top:5px; display:flex; gap:3px; }
+        .wb-card-tag { font-size:8px; padding:1px 5px; border-radius:2px; }
+        .wb-card-tag.ah-on { background:#f0fff4; border:1px solid #c6f6d5; color:#276749; }
+        .wb-card-tag.dcd-on { background:#fffff0; border:1px solid #fefcbf; color:#7b341e; }
+        .wb-card-tag.yc-on { background:#fff5f5; border:1px solid #fed7d7; color:#742a2a; }
+        .wb-card-tag.off { background:#f7fafc; border:1px dashed #cbd5e0; color:#a0aec0; }
+        .wb-card-badge { font-size:7px; color:#fff; padding:1px 4px; border-radius:2px; margin-left:4px; }
+        .wb-card.unmatched { border-left:3px solid currentColor; }
+        .wb-card.unmatched.ah { border-left-color:#48bb78; }
+        .wb-card.unmatched.dcd { border-left-color:#ed8936; }
+        .wb-card.unmatched.yc { border-left-color:#e53e3e; }
+        .wb-card.partial { background:#fffbeb; border:1px solid #fde68a; border-left:3px solid #ed8936; }
+        .wb-card.partial .wb-card-name { color:#92400e; }
+        .wb-card.partial .wb-card-field { color:#92400e; }
+        .wb-card.partial .wb-card-field .label { color:#b45309; }
+        .wb-card.complete { background:#fafbfc; border-left:3px solid #cbd5e0; }
+        .wb-card.complete .wb-card-name { font-weight:500; color:#4a5568; }
+        .wb-card.selected { background:#eef2ff; border:2px solid #5a67d8; box-shadow:0 2px 8px rgba(90,103,216,0.15); }
+        .wb-card.selected .wb-card-name { color:#5a67d8; }
+        .wb-card-seq { position:absolute; top:-7px; right:-7px; width:20px; height:20px; background:#5a67d8; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:11px; color:#fff; font-weight:700; }
+        .wb-card.highlight-ah { background:#f0fff4; border:2px solid #48bb78; box-shadow:0 0 8px rgba(72,187,120,0.2); }
+        .wb-card.highlight-ah .wb-card-name { color:#276749; font-weight:600; }
+        .wb-card.highlight-dcd { background:#fffff0; border:2px solid #ed8936; box-shadow:0 0 8px rgba(237,137,54,0.2); }
+        .wb-card.highlight-dcd .wb-card-name { color:#7b341e; font-weight:600; }
+        .wb-card.highlight-yc { background:#fff5f5; border:2px solid #e53e3e; box-shadow:0 0 8px rgba(229,62,62,0.2); }
+        .wb-card.highlight-yc .wb-card-name { color:#742a2a; font-weight:600; }
+        .wb-card.appendable { border:2px dashed #d97706; }
+        .wb-card.appendable:hover { background:#fffbeb; border-color:#b45309; }
+        .wb-card.dimmed { opacity:0.35; pointer-events:none; }
+        .wb-fab { position:absolute; bottom:16px; right:16px; z-index:5; background:#5a67d8; color:#fff; padding:10px 20px; border-radius:24px; font-size:13px; font-weight:600; box-shadow:0 4px 16px rgba(90,103,216,0.4); cursor:pointer; display:flex; align-items:center; gap:8px; border:none; }
+        .wb-fab:hover { box-shadow:0 6px 20px rgba(90,103,216,0.5); }
+        .wb-fab-count { width:22px; height:22px; background:rgba(255,255,255,0.25); border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; }
+        .wb-append-bar { padding:8px 14px; background:#fffbeb; border-top:2px solid #d97706; display:flex; align-items:center; gap:10px; font-size:11px; flex-shrink:0; }
     </style>
 </head>
 <body>
@@ -870,88 +917,116 @@
                     <div class="verify-sub-tab" :class="{active: dealerTab === 'workbench'}" @click="dealerTab = 'workbench'">匹配工作台</div>
                 </div>
 
-                <!-- 子视图: 匹配工作台 v4 -->
-                <div v-if="dealerTab === 'workbench'" class="wb-layout">
+                <div v-if="dealerTab === 'workbench'" class="wb-layout" style="position:relative">
                     <!-- 左侧城市导航 -->
                     <div class="wb-city-nav">
                         <div style="padding:8px;border-bottom:1px solid var(--border)">
                             <el-input v-model="wbCitySearch" placeholder="搜索城市" size="small" clearable></el-input>
                         </div>
-                        <div v-for="c in wbFilteredCities" :key="c.city"
-                             class="wb-city-item" :class="{active: wbCity === c.city}"
-                             @click="wbCity = c.city; loadWorkbench()">
-                            <span>{{ c.city }}</span>
-                            <span class="wb-badge" :class="c.pending > 0 ? 'pending' : 'done'">{{ c.pending }}</span>
+                        <div class="wb-city-filter">
+                            <button class="wb-city-filter-btn" :class="{active: wbCityFilter === 'all'}" @click="wbCityFilter = 'all'">全部</button>
+                            <button class="wb-city-filter-btn" :class="{active: wbCityFilter === 'pending'}" @click="wbCityFilter = 'pending'">未完成</button>
                         </div>
-                        <div v-if="wbFilteredCities.length === 0" style="padding:20px;text-align:center;color:var(--text-muted);font-size:11px">
-                            暂无数据
+                        <div class="wb-city-list">
+                            <div v-for="c in wbFilteredCities" :key="c.city"
+                                 class="wb-city-item" :class="{active: wbCity === c.city}"
+                                 @click="wbCity = c.city; loadWorkbenchV2()">
+                                <span>{{ c.city }}</span>
+                                <div class="wb-city-nums">
+                                    <span class="wb-city-total">{{ c.total }}</span>
+                                    <span class="wb-city-pending" :class="c.pending > 10 ? 'high' : c.pending > 0 ? 'mid' : 'done'">{{ c.pending }}</span>
+                                </div>
+                            </div>
+                            <div v-if="wbFilteredCities.length === 0" style="padding:20px;text-align:center;color:var(--text-muted);font-size:11px">暂无数据</div>
                         </div>
+                        <div class="wb-city-footer">{{ wbCities.length }} 城市 · {{ wbCities.filter(c => c.pending > 0).length }} 未完成</div>
                     </div>
 
-                    <!-- 右侧内容区 -->
-                    <div class="wb-content" v-if="wbCity && workbench.loaded">
-                        <!-- 顶部：当前处理栏 -->
-                        <div class="wb-top-bar" v-if="wbCurrent">
-                            <span style="color:var(--accent);font-weight:600;margin-right:6px">当前处理</span>
-                            <el-tag :type="{autohome:'success',dongchedi:'warning',yiche:'danger'}[wbCurrent._platform]"
-                                    size="small" effect="dark" style="margin-right:6px">
-                                {{ {autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'}[wbCurrent._platform] }}
-                            </el-tag>
-                            <span style="font-weight:600">{{ wbCurrent.name }}</span>
-                            <span v-if="wbCurrent.address" style="color:var(--text-muted);margin-left:8px">{{ wbCurrent.address }}</span>
+                    <!-- 右侧三列 -->
+                    <div class="wb-main" v-if="wbCity && wb.loaded">
+                        <div class="wb-topbar">
+                            <button class="wb-topbar-btn" :class="{active: wbFilter === 'all'}" @click="wbFilter = 'all'">全部</button>
+                            <button class="wb-topbar-btn" :class="{active: wbFilter === 'pending'}" @click="wbFilter = 'pending'">待处理</button>
+                            <button class="wb-topbar-btn" :class="{active: wbFilter === 'done'}" @click="wbFilter = 'done'">已完成</button>
+                            <span style="flex:1"></span>
+                            <el-input v-model="wbDealerSearch" placeholder="搜索经销商..." size="small" clearable style="width:180px"></el-input>
                         </div>
-                        <div class="wb-top-bar" v-else style="color:var(--green);font-weight:600">
-                            该城市所有经销商已处理完毕
-                        </div>
-
-                        <!-- 三列全景 -->
                         <div class="wb-columns">
-                            <div class="wb-column" v-for="p in wbPlatforms" :key="p.key">
-                                <div class="wb-column-header" :style="{background:p.bg,color:p.color}">
-                                    {{ p.label }} ({{ (workbench[p.dataKey]||[]).length }})
+                            <div v-for="p in wbPlatforms" :key="p.key" class="wb-col">
+                                <div class="wb-col-header" :class="[p.key === 'autohome' ? 'ah' : p.key === 'dongchedi' ? 'dcd' : 'yc', wbAppendMode && wbAppendTarget === p.key ? 'append-mode' : '']">
+                                    <template v-if="wbAppendMode && wbAppendTarget === p.key">
+                                        {{ p.label }} — 请选择要追加的经销商
+                                    </template>
+                                    <template v-else>
+                                        {{ p.label }} <span style="font-weight:400;opacity:0.7">({{ wbColDealers(p.key).length }})</span>
+                                    </template>
                                 </div>
-                                <div v-for="d in (workbench[p.dataKey]||[])" :key="d.platform_dealer_id"
-                                     class="wb-card"
-                                     :class="{active: wbCurrent && wbCurrent._platform === p.platform && wbCurrent.platform_dealer_id === d.platform_dealer_id, matched: d.is_mapped}"
-                                     @click="onCardClick(p.platform, d)">
-                                    <div class="card-name">{{ d.name }}</div>
-                                    <div class="card-addr" v-if="d.address">{{ d.address }}</div>
-                                    <div class="card-status" v-if="d.is_mapped" style="color:#48bb78">已匹配</div>
-                                    <div class="card-status" v-else style="color:#ed8936">待处理</div>
+                                <div class="wb-col-body" :class="{'append-mode': wbAppendMode && wbAppendTarget === p.key}">
+                                    <div v-for="d in wbColDealers(p.key)" :key="d.origin_id"
+                                         class="wb-card"
+                                         :class="wbCardClass(d, p.key)"
+                                         @click="wbCardClick(d, p.key)">
+                                        <div class="wb-card-name">
+                                            {{ d.name }}
+                                            <span v-if="d.platform_count === 2" class="wb-card-badge" style="background:#ed8936">2/3</span>
+                                            <span v-if="d.platform_count >= 3" class="wb-card-badge" style="background:#48bb78">3/3</span>
+                                        </div>
+                                        <div class="wb-card-field"><span class="label">简称</span>{{ d.short_name || '-' }}</div>
+                                        <div class="wb-card-field"><span class="label">地址</span>{{ d.address || '-' }}</div>
+                                        <div v-if="d.platform_count >= 2" class="wb-card-tags">
+                                            <span class="wb-card-tag" :class="d.platforms_matched.includes('autohome') ? 'ah-on' : 'off'">家 {{ d.platforms_matched.includes('autohome') ? '✓' : '缺' }}</span>
+                                            <span class="wb-card-tag" :class="d.platforms_matched.includes('dongchedi') ? 'dcd-on' : 'off'">懂 {{ d.platforms_matched.includes('dongchedi') ? '✓' : '缺' }}</span>
+                                            <span class="wb-card-tag" :class="d.platforms_matched.includes('yiche') ? 'yc-on' : 'off'">易 {{ d.platforms_matched.includes('yiche') ? '✓' : '缺' }}</span>
+                                        </div>
+                                        <div v-if="wbSelectedMap[p.key]?.origin_id === d.origin_id" class="wb-card-seq">{{ wbSelectedSeq(p.key) }}</div>
+                                        <div v-if="wbAppendMode && wbAppendTarget === p.key && d.platform_count < 3 && !d.unified_dealer_id"
+                                             style="margin-top:4px;font-size:9px;color:#d97706;font-weight:500">← 点击追加到该组</div>
+                                    </div>
+                                    <div v-if="wbColDealers(p.key).length === 0" style="padding:40px 0;text-align:center;color:var(--text-muted);font-size:11px">暂无数据</div>
                                 </div>
                             </div>
                         </div>
-
-                        <!-- 底部操作栏 -->
-                        <div class="wb-bottom-bar" v-if="wbCurrent">
-                            <template v-if="wbCurrent.recommended_dealer_id">
-                                <span style="color:var(--text-secondary)">推荐:</span>
-                                <span style="font-weight:600">{{ wbCurrent.recommended_dealer_name }}</span>
-                                <span style="color:var(--text-muted)">相似度 {{ wbCurrent.similarity }}</span>
-                                <el-button type="primary" size="small" @click="confirmRecommend">确认</el-button>
-                            </template>
-                            <template v-else>
-                                <span style="color:var(--text-muted)">无推荐匹配</span>
-                            </template>
-                            <el-button type="success" size="small" plain @click="wbCreateAndLink">新建</el-button>
-                            <el-button size="small" @click="wbSearchVisible = !wbSearchVisible">搜索关联</el-button>
-                            <template v-if="wbSearchVisible">
-                                <el-input v-model="wbLinkSearch" placeholder="搜索统一经销商..." size="small"
-                                          clearable style="width:200px"></el-input>
-                                <el-select v-model="wbLinkTarget" placeholder="选择" size="small" filterable style="width:200px"
-                                           @change="doWbLink">
-                                    <el-option v-for="d in wbSearchResults" :key="d.id"
-                                               :label="d.name" :value="d.id"></el-option>
-                                </el-select>
-                            </template>
+                        <div v-if="wbAppendMode" class="wb-append-bar">
+                            <span style="color:#92400e;font-weight:600">追加模式</span>
+                            <span style="color:#b45309">正在为「{{ wbAppendSource?.unified_dealer_name }}」匹配{{ {autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'}[wbAppendTarget] }}经销商</span>
+                            <span style="flex:1"></span>
+                            <el-button size="small" @click="wbCancelAppend">取消</el-button>
                         </div>
                     </div>
 
-                    <!-- 未选择城市 -->
-                    <div v-else class="wb-content" style="display:flex;align-items:center;justify-content:center;color:var(--text-muted)">
+                    <div v-else class="wb-main" style="display:flex;align-items:center;justify-content:center;color:var(--text-muted)">
                         <span v-if="!wbCity">请在左侧选择城市</span>
                         <span v-else>加载中...</span>
                     </div>
+
+                    <button v-if="wbSelectedCount >= 2 && !wbAppendMode" class="wb-fab" @click="wbShowMergeDialog">
+                        <span class="wb-fab-count">{{ wbSelectedCount }}</span> 合并选中
+                    </button>
+
+                    <el-dialog v-model="wbMergeVisible" title="确认合并经销商" width="540px">
+                        <div style="font-size:12px;color:#718096;margin-bottom:10px">以下平台经销商将合并为一个统一经销商：</div>
+                        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px">
+                            <div v-for="p in wbPlatforms" :key="p.key" v-if="wbSelectedMap[p.key]"
+                                 :style="{padding:'10px 12px', background:p.bg, border:'1px solid '+p.border, borderRadius:'8px', display:'flex', alignItems:'center', gap:'8px'}">
+                                <span :style="{fontSize:'10px',fontWeight:700,color:'#fff',background:p.color,padding:'2px 6px',borderRadius:'4px',whiteSpace:'nowrap'}">{{ p.label }}</span>
+                                <div style="flex:1">
+                                    <div style="font-size:12px;font-weight:600;color:#2d3748">{{ wbSelectedMap[p.key].name }}</div>
+                                    <div style="font-size:10px;color:#718096;margin-top:2px">{{ wbSelectedMap[p.key].address || '-' }}</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div style="padding:12px;background:#f7fafc;border:1px solid var(--border);border-radius:8px">
+                            <div style="font-size:11px;color:#718096;margin-bottom:8px;font-weight:600">合并后的统一经销商</div>
+                            <div style="display:flex;align-items:center;gap:8px">
+                                <span style="font-size:11px;color:#a0aec0;width:40px;text-align:right">名称</span>
+                                <el-input v-model="wbMergeName" size="small"></el-input>
+                            </div>
+                        </div>
+                        <template #footer>
+                            <el-button @click="wbMergeVisible = false">取消</el-button>
+                            <el-button type="primary" @click="wbDoMerge">确认合并</el-button>
+                        </template>
+                    </el-dialog>
                 </div>
 
                 <!-- 经销商总览视图包裹 -->
@@ -990,14 +1065,15 @@
                                     <div style="font-size:11px;color:var(--text-secondary);margin-bottom:4px">
                                         平台名称: <span style="color:var(--text-primary)">{{ dealerDetailData.platforms[p.key].name }}</span>
                                     </div>
-                                    <div v-if="dealerDetailData.platforms[p.key].address" style="font-size:11px;color:var(--text-secondary)">
+                                    <div v-if="dealerDetailData.platforms[p.key].address" style="font-size:11px;color:var(--text-secondary);margin-bottom:4px">
                                         地址: <span style="color:var(--text-primary)">{{ dealerDetailData.platforms[p.key].address }}</span>
                                     </div>
-                                    <div v-else-if="p.key !== 'yiche'" style="font-size:11px;color:#c0c4cc">地址: 暂无</div>
+                                    <div style="text-align:right;margin-top:6px">
+                                        <el-button type="danger" size="small" text @click="unlinkFromDetail(dealerDetailData.id, p.key)">解绑</el-button>
+                                    </div>
                                 </template>
                                 <div v-else style="text-align:center;padding:10px 0">
-                                    <div style="color:#c0c4cc;font-size:12px;margin-bottom:6px">暂未关联此平台</div>
-                                    <el-button type="primary" text size="small" @click="dealerDetailVisible=false;dealerTab='workbench'">去匹配工作台</el-button>
+                                    <div style="color:#c0c4cc;font-size:12px">暂未关联此平台</div>
                                 </div>
                             </div>
                         </div>
@@ -1023,7 +1099,8 @@
                         <el-button type="primary" size="small" @click="loadDealers">查询</el-button>
                     </div>
 
-                    <el-table :data="dealers.data" stripe size="small" v-loading="dealers.loading">
+                    <el-table :data="dealers.data" stripe size="small" v-loading="dealers.loading"
+                              @row-click="onDealerRowClick" style="cursor:pointer">
                         <template #empty>
                             <div style="padding:30px 0;color:var(--text-muted)">
                                 <div style="font-size:14px;margin-bottom:8px">暂无经销商数据</div>
@@ -1034,37 +1111,27 @@
                         <el-table-column prop="name" label="经销商名称" min-width="180" show-overflow-tooltip></el-table-column>
                         <el-table-column prop="province" label="省份" width="60"></el-table-column>
                         <el-table-column prop="city" label="城市" width="60"></el-table-column>
-                        <el-table-column prop="dealer_type" label="类型" width="55"></el-table-column>
-                        <el-table-column label="汽车之家" width="130" align="center">
+                        <el-table-column label="汽车之家" width="80" align="center">
                             <template #default="{row}">
-                                <div v-if="row.autohome_dealer_id" style="display:flex;align-items:center;justify-content:center;gap:4px">
-                                    <el-tooltip :content="row.autohome_name || 'ID:'+row.autohome_dealer_id" placement="top">
-                                        <el-tag type="success" size="small" effect="dark">家</el-tag>
-                                    </el-tooltip>
-                                    <el-button type="danger" size="small" text style="padding:0;min-height:auto" @click.stop="unlinkDealer(row.id,'autohome')">解绑</el-button>
-                                </div>
+                                <el-tooltip v-if="row.autohome_dealer_id" :content="row.autohome_name || 'ID:'+row.autohome_dealer_id" placement="top">
+                                    <el-tag type="success" size="small" effect="dark">家</el-tag>
+                                </el-tooltip>
                                 <span v-else style="color:#c0c4cc">—</span>
                             </template>
                         </el-table-column>
-                        <el-table-column label="懂车帝" width="120" align="center">
+                        <el-table-column label="懂车帝" width="80" align="center">
                             <template #default="{row}">
-                                <div v-if="row.dongchedi_dealer_id" style="display:flex;align-items:center;justify-content:center;gap:4px">
-                                    <el-tooltip :content="row.dongchedi_name || 'ID:'+row.dongchedi_dealer_id" placement="top">
-                                        <el-tag type="warning" size="small" effect="dark">懂</el-tag>
-                                    </el-tooltip>
-                                    <el-button type="danger" size="small" text style="padding:0;min-height:auto" @click.stop="unlinkDealer(row.id,'dongchedi')">解绑</el-button>
-                                </div>
+                                <el-tooltip v-if="row.dongchedi_dealer_id" :content="row.dongchedi_name || 'ID:'+row.dongchedi_dealer_id" placement="top">
+                                    <el-tag type="warning" size="small" effect="dark">懂</el-tag>
+                                </el-tooltip>
                                 <span v-else style="color:#c0c4cc">—</span>
                             </template>
                         </el-table-column>
-                        <el-table-column label="易车网" width="120" align="center">
+                        <el-table-column label="易车网" width="80" align="center">
                             <template #default="{row}">
-                                <div v-if="row.yiche_dealer_id" style="display:flex;align-items:center;justify-content:center;gap:4px">
-                                    <el-tooltip :content="row.yiche_name || 'ID:'+row.yiche_dealer_id" placement="top">
-                                        <el-tag type="danger" size="small" effect="dark">易</el-tag>
-                                    </el-tooltip>
-                                    <el-button type="danger" size="small" text style="padding:0;min-height:auto" @click.stop="unlinkDealer(row.id,'yiche')">解绑</el-button>
-                                </div>
+                                <el-tooltip v-if="row.yiche_dealer_id" :content="row.yiche_name || 'ID:'+row.yiche_dealer_id" placement="top">
+                                    <el-tag type="danger" size="small" effect="dark">易</el-tag>
+                                </el-tooltip>
                                 <span v-else style="color:#c0c4cc">—</span>
                             </template>
                         </el-table-column>
@@ -1075,10 +1142,9 @@
                                 </el-tag>
                             </template>
                         </el-table-column>
-                        <el-table-column label="操作" width="110" align="center">
+                        <el-table-column label="操作" width="60" align="center">
                             <template #default="{row}">
                                 <el-button type="primary" text size="small" @click="openDealerDetail(row.id)">详情</el-button>
-                                <el-button v-if="row.match_status !== 'unmatched'" type="danger" text size="small" @click="unmatchDealer(row.id)">取消</el-button>
                             </template>
                         </el-table-column>
                     </el-table>
@@ -1988,11 +2054,6 @@ const app = createApp({
             dealers.loading = false;
         }
 
-        async function unmatchDealer(id) {
-            await fetch(`/api/dealers/unmatch/${id}`, { method: 'POST' });
-            loadDealers();
-        }
-
         // ========== 经销商详情 ==========
         const dealerDetailVisible = ref(false);
         const dealerDetailData = ref(null);
@@ -2007,36 +2068,37 @@ const app = createApp({
             dealerDetailVisible.value = true;
         }
 
-        // ========== 经销商匹配工作台 v4 ==========
+        // ========== 经销商匹配工作台 V8 ==========
         const dealerTab = ref('overview');
         const wbCity = ref('');
         const wbCitySearch = ref('');
-        const workbench = reactive({ loaded: false, unified_dealers: [], origin_ah: [], origin_dcd: [], origin_yc: [] });
+        const wbCityFilter = ref('all');
         const wbCities = ref([]);
-        const wbCurrent = ref(null);
-        const wbSearchVisible = ref(false);
-        const wbLinkSearch = ref('');
-        const wbLinkTarget = ref(null);
+        const wb = reactive({ loaded: false, platforms: { autohome: { total: 0, dealers: [] }, dongchedi: { total: 0, dealers: [] }, yiche: { total: 0, dealers: [] } } });
+        const wbFilter = ref('all');
+        const wbDealerSearch = ref('');
+        const wbSelectedMap = reactive({ autohome: null, dongchedi: null, yiche: null });
+        const wbMergeVisible = ref(false);
+        const wbMergeName = ref('');
+        const wbHighlightId = ref(null);
+        const wbAppendMode = ref(false);
+        const wbAppendTarget = ref('');
+        const wbAppendSource = ref(null);
 
         const wbPlatforms = [
-            { key: 'ah', dataKey: 'origin_ah', platform: 'autohome', label: '汽车之家', bg: '#f0fff4', color: '#38a169' },
-            { key: 'dcd', dataKey: 'origin_dcd', platform: 'dongchedi', label: '懂车帝', bg: '#fffff0', color: '#c05621' },
-            { key: 'yc', dataKey: 'origin_yc', platform: 'yiche', label: '易车网', bg: '#fff5f5', color: '#c53030' },
+            { key: 'autohome', label: '汽车之家', color: '#48bb78', bg: '#f0fff4', border: '#c6f6d5', hlClass: 'highlight-ah' },
+            { key: 'dongchedi', label: '懂车帝', color: '#ed8936', bg: '#fffff0', border: '#fefcbf', hlClass: 'highlight-dcd' },
+            { key: 'yiche', label: '易车网', color: '#e53e3e', bg: '#fff5f5', border: '#fed7d7', hlClass: 'highlight-yc' },
         ];
 
         const wbFilteredCities = computed(() => {
-            if (!wbCitySearch.value) return wbCities.value;
-            const kw = wbCitySearch.value.toLowerCase();
-            return wbCities.value.filter(c => c.city.toLowerCase().includes(kw));
-        });
-
-        const wbSearchResults = computed(() => {
-            if (!wbLinkSearch.value) return workbench.unified_dealers;
-            const kw = wbLinkSearch.value.toLowerCase();
-            return workbench.unified_dealers.filter(d =>
-                (d.name||'').toLowerCase().includes(kw) ||
-                (d.short_name||'').toLowerCase().includes(kw)
-            );
+            let list = wbCities.value;
+            if (wbCityFilter.value === 'pending') list = list.filter(c => c.pending > 0);
+            if (wbCitySearch.value) {
+                const kw = wbCitySearch.value.toLowerCase();
+                list = list.filter(c => c.city.toLowerCase().includes(kw));
+            }
+            return list;
         });
 
         async function loadWbCities() {
@@ -2044,84 +2106,190 @@ const app = createApp({
             wbCities.value = res || [];
         }
 
-        async function loadWorkbench() {
+        async function loadWorkbenchV2() {
             if (!wbCity.value) return;
-            workbench.loaded = false;
-            const res = await fetch(`/api/dealers/workbench?city=${encodeURIComponent(wbCity.value)}`).then(r => r.json());
-            Object.assign(workbench, res, { loaded: true });
-            autoSelectNext();
+            wb.loaded = false;
+            wbResetState();
+            const res = await fetch(`/api/dealers/workbench/v2?city=${encodeURIComponent(wbCity.value)}`).then(r => r.json());
+            wb.platforms = res.platforms || { autohome: { total: 0, dealers: [] }, dongchedi: { total: 0, dealers: [] }, yiche: { total: 0, dealers: [] } };
+            wb.loaded = true;
         }
 
-        function autoSelectNext() {
-            for (const p of wbPlatforms) {
-                const list = workbench[p.dataKey] || [];
-                const pending = list.find(d => !d.is_mapped);
-                if (pending) {
-                    wbCurrent.value = { ...pending, _platform: p.platform };
-                    wbSearchVisible.value = false;
-                    wbLinkSearch.value = '';
-                    return;
+        function wbResetState() {
+            wbSelectedMap.autohome = null;
+            wbSelectedMap.dongchedi = null;
+            wbSelectedMap.yiche = null;
+            wbHighlightId.value = null;
+            wbAppendMode.value = false;
+            wbAppendTarget.value = '';
+            wbAppendSource.value = null;
+        }
+
+        function wbColDealers(platformKey) {
+            const list = wb.platforms[platformKey]?.dealers || [];
+            let filtered = list;
+            if (wbFilter.value === 'pending') filtered = filtered.filter(d => d.platform_count < 3);
+            else if (wbFilter.value === 'done') filtered = filtered.filter(d => d.platform_count >= 3);
+            if (wbDealerSearch.value) {
+                const kw = wbDealerSearch.value.toLowerCase();
+                filtered = filtered.filter(d =>
+                    d.name.toLowerCase().includes(kw) ||
+                    (d.short_name && d.short_name.toLowerCase().includes(kw)) ||
+                    (d.address && d.address.toLowerCase().includes(kw))
+                );
+            }
+            return filtered;
+        }
+
+        function wbCardClass(dealer, platformKey) {
+            const cls = [];
+            const pShort = platformKey === 'autohome' ? 'ah' : platformKey === 'dongchedi' ? 'dcd' : 'yc';
+            if (wbSelectedMap[platformKey]?.origin_id === dealer.origin_id) {
+                cls.push('selected');
+                return cls;
+            }
+            if (wbAppendMode.value) {
+                if (wbAppendTarget.value === platformKey) {
+                    if (dealer.platform_count < 3 && !dealer.unified_dealer_id) {
+                        cls.push('appendable');
+                    } else {
+                        cls.push('dimmed');
+                    }
+                } else {
+                    if (dealer.unified_dealer_id === wbAppendSource.value?.unified_dealer_id) {
+                        cls.push('highlight-' + pShort);
+                    } else {
+                        cls.push('dimmed');
+                    }
+                }
+                return cls;
+            }
+            if (wbHighlightId.value) {
+                if (dealer.unified_dealer_id === wbHighlightId.value) {
+                    cls.push('highlight-' + pShort);
+                }
+                return cls;
+            }
+            if (dealer.platform_count >= 3) {
+                cls.push('complete');
+            } else if (dealer.platform_count === 2) {
+                cls.push('partial');
+            } else {
+                cls.push('unmatched', pShort);
+            }
+            return cls;
+        }
+
+        function wbCardClick(dealer, platformKey) {
+            if (wbAppendMode.value) {
+                if (wbAppendTarget.value === platformKey && dealer.platform_count < 3 && !dealer.unified_dealer_id) {
+                    wbSelectedMap[platformKey] = dealer;
+                    for (const pm of wbAppendSource.value.platforms_matched) {
+                        const pmDealers = wb.platforms[pm]?.dealers || [];
+                        const found = pmDealers.find(d => d.unified_dealer_id === wbAppendSource.value.unified_dealer_id);
+                        if (found) wbSelectedMap[pm] = found;
+                    }
+                    wbMergeName.value = wbAppendSource.value.unified_dealer_name || dealer.name;
+                    wbMergeVisible.value = true;
+                }
+                return;
+            }
+            if (wbHighlightId.value) {
+                wbHighlightId.value = null;
+                return;
+            }
+            if (dealer.platform_count >= 3) {
+                wbHighlightId.value = dealer.unified_dealer_id;
+                return;
+            }
+            if (dealer.platform_count === 2 && dealer.unified_dealer_id) {
+                const missing = ['autohome', 'dongchedi', 'yiche'].find(p => !dealer.platforms_matched.includes(p));
+                if (missing) {
+                    wbAppendMode.value = true;
+                    wbAppendTarget.value = missing;
+                    wbAppendSource.value = dealer;
+                }
+                return;
+            }
+            if (wbSelectedMap[platformKey]?.origin_id === dealer.origin_id) {
+                wbSelectedMap[platformKey] = null;
+            } else {
+                wbSelectedMap[platformKey] = dealer;
+            }
+            const selected = Object.values(wbSelectedMap).filter(Boolean);
+            if (selected.length > 0) {
+                wbMergeName.value = selected.reduce((a, b) => a.name.length >= b.name.length ? a : b).name;
+            }
+        }
+
+        function wbCancelAppend() {
+            wbAppendMode.value = false;
+            wbAppendTarget.value = '';
+            wbAppendSource.value = null;
+            wbSelectedMap.autohome = null;
+            wbSelectedMap.dongchedi = null;
+            wbSelectedMap.yiche = null;
+        }
+
+        const wbSelectedCount = computed(() => {
+            return Object.values(wbSelectedMap).filter(Boolean).length;
+        });
+
+        function wbSelectedSeq(platformKey) {
+            const order = ['autohome', 'dongchedi', 'yiche'];
+            let seq = 0;
+            for (const k of order) {
+                if (wbSelectedMap[k]) {
+                    seq++;
+                    if (k === platformKey) return seq;
                 }
             }
-            wbCurrent.value = null;
+            return seq;
         }
 
-        function onCardClick(platform, dealer) {
-            if (!dealer.is_mapped) {
-                wbCurrent.value = { ...dealer, _platform: platform };
-                wbSearchVisible.value = false;
-                wbLinkSearch.value = '';
-            } else if (wbCurrent.value) {
-                if (!dealer.unified_dealer_id) return;
-                doWbLinkTo(dealer.unified_dealer_id);
+        function wbShowMergeDialog() {
+            const selected = Object.values(wbSelectedMap).filter(Boolean);
+            if (selected.length < 2) return;
+            wbMergeName.value = selected.reduce((a, b) => a.name.length >= b.name.length ? a : b).name;
+            wbMergeVisible.value = true;
+        }
+
+        async function wbDoMerge() {
+            const selected = Object.values(wbSelectedMap).filter(Boolean);
+            const unifiedIds = [...new Set(selected.map(d => d.unified_dealer_id).filter(Boolean))];
+            if (unifiedIds.length === 0) {
+                ElementPlus.ElMessage.error('选中的经销商没有对应的统一经销商');
+                return;
             }
-        }
-
-        async function confirmRecommend() {
-            if (!wbCurrent.value || !wbCurrent.value.recommended_dealer_id) return;
-            await doWbLinkTo(wbCurrent.value.recommended_dealer_id);
-        }
-
-        async function doWbLinkTo(dealerId) {
-            if (!wbCurrent.value) return;
             const params = new URLSearchParams({
-                dealer_id: dealerId,
-                platform: wbCurrent.value._platform,
-                platform_dealer_id: wbCurrent.value.platform_dealer_id,
+                dealer_ids: unifiedIds.join(','),
+                name: wbMergeName.value,
             });
-            await fetch('/api/dealers/link?' + params, { method: 'POST' });
-            ElementPlus.ElMessage.success('关联成功');
-            await loadWorkbench();
-            const cityItem = wbCities.value.find(c => c.city === wbCity.value);
-            if (cityItem && cityItem.pending > 0) cityItem.pending--;
+            const res = await fetch('/api/dealers/merge-multi?' + params, { method: 'POST' }).then(r => r.json());
+            if (res.error) {
+                ElementPlus.ElMessage.error(res.error);
+                return;
+            }
+            ElementPlus.ElMessage.success('合并成功');
+            wbMergeVisible.value = false;
+            wbResetState();
+            await loadWorkbenchV2();
+            await loadWbCities();
+            await loadDealerStats();
         }
 
-        async function doWbLink(dealerId) {
-            if (!dealerId) return;
-            await doWbLinkTo(dealerId);
-            wbLinkTarget.value = null;
+        function onDealerRowClick(row, column, event) {
+            if (column && column.label === '操作') return;
+            openDealerDetail(row.id);
         }
 
-        async function wbCreateAndLink() {
-            if (!wbCurrent.value) return;
-            const params = new URLSearchParams({
-                platform: wbCurrent.value._platform,
-                platform_dealer_id: wbCurrent.value.platform_dealer_id,
-                city: wbCity.value,
-            });
-            await fetch('/api/dealers/create-and-link?' + params, { method: 'POST' });
-            ElementPlus.ElMessage.success('已创建并关联');
-            await loadWorkbench();
-            const cityItem = wbCities.value.find(c => c.city === wbCity.value);
-            if (cityItem && cityItem.pending > 0) cityItem.pending--;
-        }
-
-        async function unlinkDealer(dealerId, platform) {
-            if (!confirm('确定解绑该平台映射？')) return;
+        async function unlinkFromDetail(dealerId, platform) {
+            if (!confirm('确定解绑该平台映射？解绑后会创建一条独立的经销商记录。')) return;
             const params = new URLSearchParams({ dealer_id: dealerId, platform });
             const res = await fetch('/api/dealers/unlink?' + params, { method: 'POST' }).then(r => r.json());
             if (res.error) { ElementPlus.ElMessage.error(res.error); return; }
             ElementPlus.ElMessage.success('已解绑');
+            dealerDetailVisible.value = false;
             loadDealers();
         }
 
@@ -2259,11 +2427,13 @@ const app = createApp({
             crawl, crawlHistory, startCrawl, onScopeChange, statusTagType, loadCrawlHistory,
             phaseLabels, scraperKey, scraperLabel, scraperTagType, scraperColor,
             schedule, scheduleTimeStr, toggleSchedule, updateScheduleTime,
-            dealerFilter, dealers, dealerStats, loadDealers, loadDealerStats, unmatchDealer, dealerDetailVisible, dealerDetailData, openDealerDetail, deleteSeries,
-            dealerTab, wbCity, wbCitySearch, workbench, wbCities, wbCurrent, wbSearchVisible,
-            wbLinkSearch, wbLinkTarget, wbPlatforms, wbFilteredCities, wbSearchResults,
-            loadWbCities, loadWorkbench, onCardClick, confirmRecommend, wbCreateAndLink, doWbLink, doWbLinkTo,
-            unlinkDealer,
+            dealerFilter, dealers, dealerStats, loadDealers, loadDealerStats, dealerDetailVisible, dealerDetailData, openDealerDetail, deleteSeries,
+            dealerTab, wbCity, wbCitySearch, wbCityFilter, wbCities, wbFilteredCities, wbDealerSearch,
+            wb, wbFilter, wbPlatforms, wbColDealers, wbCardClass, wbCardClick,
+            wbSelectedMap, wbSelectedCount, wbSelectedSeq, wbShowMergeDialog, wbMergeVisible, wbMergeName, wbDoMerge,
+            wbHighlightId, wbAppendMode, wbAppendTarget, wbAppendSource, wbCancelAppend,
+            loadWbCities, loadWorkbenchV2, onDealerRowClick,
+            unlinkFromDetail,
             verifyTab, matrixDate, matrixData, matrixTotals, loadMatrix, drillDown, drillVisible, drillTitle, drillData, drillPage, drillSize, loadDrillPage,
             priceFilter, prices, loadPrices, filterSeries, filterCityTree, filterDates,
             onTabChange,
