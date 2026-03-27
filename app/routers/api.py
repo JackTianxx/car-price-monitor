@@ -486,6 +486,45 @@ def merge_multi_dealers(
     return {"ok": True, "dealer_id": primary.id}
 
 
+@router.post("/dealers/bind-origin")
+def bind_origin_dealer(
+    unified_dealer_id: int,
+    platform: str,
+    platform_id: str,
+    origin_name: str = "",
+    db: Session = Depends(get_db),
+):
+    """直接将 origin 平台经销商绑定到已有的统一经销商（追加模式用）"""
+    dealer = db.query(Dealer).get(unified_dealer_id)
+    if not dealer:
+        return {"error": "统一经销商不存在"}
+
+    pid = int(platform_id)
+    if platform == "autohome":
+        if dealer.autohome_dealer_id:
+            return {"error": "该统一经销商已关联汽车之家"}
+        dealer.autohome_dealer_id = pid
+        dealer.autohome_name = origin_name
+    elif platform == "dongchedi":
+        if dealer.dongchedi_dealer_id:
+            return {"error": "该统一经销商已关联懂车帝"}
+        dealer.dongchedi_dealer_id = pid
+        dealer.dongchedi_name = origin_name
+    elif platform == "yiche":
+        if dealer.yiche_dealer_id:
+            return {"error": "该统一经销商已关联易车网"}
+        dealer.yiche_dealer_id = pid
+        dealer.yiche_name = origin_name
+    else:
+        return {"error": f"未知平台: {platform}"}
+
+    dealer.match_status = "manual_matched"
+    if origin_name and not dealer.name:
+        from app.scrapers.db_ops import extract_short_name
+        dealer.name = origin_name
+        dealer.short_name = extract_short_name(origin_name)
+    db.commit()
+    return {"ok": True, "dealer_id": dealer.id}
 
 
 # ========== 经销商匹配工作台 ==========
@@ -833,7 +872,28 @@ def crawl_detail(task_id: int, db: Session = Depends(get_db)):
         except Exception:
             pass
 
-    # API 调用日志
+    # 按平台汇总 API 调用（全量统计，不受 limit 限制）
+    all_logs = db.query(ApiCallLog).filter(ApiCallLog.task_id == task_id).all()
+    platform_summary = {}
+    error_types = {}
+    for log in all_logs:
+        p = log.platform
+        if p not in platform_summary:
+            platform_summary[p] = {"total": 0, "success": 0, "failed": 0, "avg_ms": 0, "total_ms": 0}
+        platform_summary[p]["total"] += 1
+        if log.success:
+            platform_summary[p]["success"] += 1
+        else:
+            platform_summary[p]["failed"] += 1
+        if log.duration_ms:
+            platform_summary[p]["total_ms"] += log.duration_ms
+        if not log.success and log.error_type:
+            error_types[log.error_type] = error_types.get(log.error_type, 0) + 1
+    for p, s in platform_summary.items():
+        s["avg_ms"] = round(s["total_ms"] / s["total"]) if s["total"] else 0
+        del s["total_ms"]
+
+    # API 调用日志（最近200条用于列表展示）
     logs = db.query(ApiCallLog).filter(ApiCallLog.task_id == task_id)\
         .order_by(ApiCallLog.created_at.desc()).limit(200).all()
     api_logs = []
@@ -849,29 +909,6 @@ def crawl_detail(task_id: int, db: Session = Depends(get_db)):
             "duration_ms": log.duration_ms,
             "created_at": str(log.created_at) if log.created_at else None,
         })
-
-    # 按平台汇总 API 调用
-    platform_summary = {}
-    for log in logs:
-        p = log.platform
-        if p not in platform_summary:
-            platform_summary[p] = {"total": 0, "success": 0, "failed": 0, "avg_ms": 0, "total_ms": 0}
-        platform_summary[p]["total"] += 1
-        if log.success:
-            platform_summary[p]["success"] += 1
-        else:
-            platform_summary[p]["failed"] += 1
-        if log.duration_ms:
-            platform_summary[p]["total_ms"] += log.duration_ms
-    for p, s in platform_summary.items():
-        s["avg_ms"] = round(s["total_ms"] / s["total"]) if s["total"] else 0
-        del s["total_ms"]
-
-    # 错误分类统计
-    error_types = {}
-    for log in logs:
-        if not log.success and log.error_type:
-            error_types[log.error_type] = error_types.get(log.error_type, 0) + 1
 
     return {
         "id": task.id,
