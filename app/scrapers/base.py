@@ -49,12 +49,13 @@ DONGCHEDI_AID = os.getenv("DONGCHEDI_AID", "1839")
 PROXY_URL = os.getenv("PROXY_URL", "")
 PROXY_API = os.getenv("PROXY_API", "")
 
-# 私密代理IP池
+# 私密代理IP池（池内轮换 + 整批过期刷新）
 _proxy_pool: list[str] = []
 _proxy_index = 0
 _proxy_lock = asyncio.Lock()
-_proxy_last_fetch = 0.0  # 上次拉取时间戳
-_PROXY_FETCH_INTERVAL = 5  # 每5秒最多拉取一次（小批量+短时效IP需频繁补充）
+_proxy_last_fetch = 0.0  # 上次拉取时间戳（也是池内IP的起始时间）
+_PROXY_POOL_TTL = 55  # 整批IP的存活时间（秒），超过后拉新批次（应 < IP有效期）
+_PROXY_FETCH_INTERVAL = 5  # 拉取API最小间隔（防刷）
 
 
 def _parse_proxy_line(line: str) -> str:
@@ -266,21 +267,40 @@ def _check_auth_error(platform: str, body: dict, url: str):
 # ========== HTTP 请求封装 ==========
 
 async def _get_proxy() -> str | None:
-    """获取代理地址：优先从IP池轮换，其次用固定PROXY_URL，否则直连"""
-    global _proxy_index
+    """获取代理地址：池内20个IP轮流用(round-robin)，整批过期后拉新批次"""
+    global _proxy_index, _proxy_last_fetch
     if PROXY_API:
         async with _proxy_lock:
-            # 池空或已用完 → 强制刷新（忽略时间间隔）
-            if not _proxy_pool or _proxy_index >= len(_proxy_pool):
-                global _proxy_last_fetch
-                if _proxy_index >= len(_proxy_pool):
-                    _proxy_last_fetch = 0  # 强制刷新
+            now = _time.time()
+            # 整批IP过期（超过TTL）或池空 → 拉新批次
+            pool_expired = _proxy_pool and (now - _proxy_last_fetch > _PROXY_POOL_TTL)
+            if not _proxy_pool or pool_expired:
+                _proxy_last_fetch = 0
                 await _fetch_proxy_pool()
-            if _proxy_pool and _proxy_index < len(_proxy_pool):
-                proxy = _proxy_pool[_proxy_index]
-                _proxy_index += 1
+            if _proxy_pool:
+                # round-robin：在池内循环取，不消耗新IP
+                proxy = _proxy_pool[_proxy_index % len(_proxy_pool)]
+                _proxy_index = (_proxy_index + 1) % len(_proxy_pool)
                 return proxy
     return PROXY_URL or None
+
+
+async def _rotate_proxy():
+    """强制移除当前出问题的IP（被封/超时时调用）"""
+    global _proxy_index, _proxy_last_fetch
+    async with _proxy_lock:
+        if _proxy_pool and len(_proxy_pool) > 1:
+            # 移除刚用过的那个IP（index已+1，所以是前一个）
+            bad_idx = (_proxy_index - 1) % len(_proxy_pool)
+            _proxy_pool.pop(bad_idx)
+            if _proxy_index > bad_idx:
+                _proxy_index -= 1
+            _proxy_index = _proxy_index % len(_proxy_pool) if _proxy_pool else 0
+            logger.debug(f"[代理池] 移除失效IP，剩余 {len(_proxy_pool)} 个")
+        elif _proxy_pool:
+            # 只剩1个IP也坏了，强制拉新
+            _proxy_last_fetch = 0
+            await _fetch_proxy_pool()
 
 
 async def safe_request(
@@ -312,8 +332,9 @@ async def safe_request(
                 resp = await client.get(url, headers=headers, timeout=timeout,
                                         follow_redirects=follow_redirects)
             if resp.status_code == 407:
-                # 代理认证失败，换IP重试，不算平台错误
+                # 代理认证失败，强制换IP重试
                 logger.warning(f"[代理407] 认证失败，换IP重试 attempt={attempt}")
+                await _rotate_proxy()
                 continue
             if resp.status_code == 401:
                 logger.error(f"[认证失效] HTTP 401 @ {url}")
@@ -324,8 +345,9 @@ async def safe_request(
             if resp.status_code in (403, 429):
                 if limiter:
                     limiter.on_rate_limited()
+                await _rotate_proxy()  # 被封，强制换IP
                 wait = (2 ** attempt) + random.uniform(1, 3)
-                logger.warning(f"[反爬] HTTP {resp.status_code} @ {url}，{wait:.1f}s 后重试")
+                logger.warning(f"[反爬] HTTP {resp.status_code} @ {url}，换IP+{wait:.1f}s 后重试")
                 await asyncio.sleep(wait)
                 continue
             if resp.status_code == 200 and platform:
@@ -350,8 +372,9 @@ async def safe_request(
                 limiter.on_success()
             return resp
         except (httpx.TimeoutException, httpx.ConnectError) as e:
+            await _rotate_proxy()  # 连接失败，可能IP已过期，换一个
             wait = (2 ** attempt) + random.uniform(0.5, 1.5)
-            logger.warning(f"[网络错误] {type(e).__name__} @ {url}，{wait:.1f}s 后重试")
+            logger.warning(f"[网络错误] {type(e).__name__} @ {url}，换IP+{wait:.1f}s 后重试")
             await asyncio.sleep(wait)
         except Exception as e:
             logger.error(f"[请求异常] {type(e).__name__}: {e} @ {url}")
