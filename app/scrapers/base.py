@@ -54,7 +54,16 @@ _proxy_pool: list[str] = []
 _proxy_index = 0
 _proxy_lock = asyncio.Lock()
 _proxy_last_fetch = 0.0  # 上次拉取时间戳
-_PROXY_FETCH_INTERVAL = 60  # 每60秒最多拉取一次
+_PROXY_FETCH_INTERVAL = 30  # 每30秒最多拉取一次（IP池消耗快时能及时补充）
+
+
+def _parse_proxy_line(line: str) -> str:
+    """解析代理行：支持 ip:port 和 ip:port:user:pass 两种格式"""
+    parts = line.split(":")
+    if len(parts) == 4:
+        ip, port, user, pwd = parts
+        return f"http://{user}:{pwd}@{ip}:{port}"
+    return f"http://{line}"
 
 
 async def _fetch_proxy_pool():
@@ -70,16 +79,8 @@ async def _fetch_proxy_pool():
             resp = await c.get(PROXY_API)
             lines = [l.strip() for l in resp.text.strip().split("\n") if l.strip()]
             if lines and ":" in lines[0]:
-                pool = []
-                for l in lines:
-                    parts = l.split(":")
-                    if len(parts) == 4:
-                        # ip:port:user:pass → http://user:pass@ip:port
-                        ip, port, user, pwd = parts
-                        pool.append(f"http://{user}:{pwd}@{ip}:{port}")
-                    else:
-                        # ip:port → http://ip:port
-                        pool.append(f"http://{l}")
+                pool = [_parse_proxy_line(l) for l in lines]
+                random.shuffle(pool)  # 打散，避免多实例取到相同顺序
                 _proxy_pool = pool
                 _proxy_index = 0
                 _proxy_last_fetch = now
@@ -269,10 +270,14 @@ async def _get_proxy() -> str | None:
     global _proxy_index
     if PROXY_API:
         async with _proxy_lock:
+            # 池空或已用完 → 强制刷新（忽略时间间隔）
             if not _proxy_pool or _proxy_index >= len(_proxy_pool):
+                global _proxy_last_fetch
+                if _proxy_index >= len(_proxy_pool):
+                    _proxy_last_fetch = 0  # 强制刷新
                 await _fetch_proxy_pool()
-            if _proxy_pool:
-                proxy = _proxy_pool[_proxy_index % len(_proxy_pool)]
+            if _proxy_pool and _proxy_index < len(_proxy_pool):
+                proxy = _proxy_pool[_proxy_index]
                 _proxy_index += 1
                 return proxy
     return PROXY_URL or None
@@ -306,6 +311,10 @@ async def safe_request(
             else:
                 resp = await client.get(url, headers=headers, timeout=timeout,
                                         follow_redirects=follow_redirects)
+            if resp.status_code == 407:
+                # 代理认证失败，换IP重试，不算平台错误
+                logger.warning(f"[代理407] 认证失败，换IP重试 attempt={attempt}")
+                continue
             if resp.status_code == 401:
                 logger.error(f"[认证失效] HTTP 401 @ {url}")
                 if breaker:
