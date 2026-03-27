@@ -36,6 +36,7 @@ class DongchediScraper:
         self.task_id = task_id
         self.breaker = get_breaker("dongchedi")
         self.sem = asyncio.Semaphore(DCD_SEMAPHORE)
+        self._retry_queue = []  # 失败补采队列: [(series, spec, city)]
 
     async def run(self, series_list: list[CarSeries], phases: list[str] = None) -> int:
         phases = phases or ["specs", "prices"]
@@ -269,6 +270,21 @@ class DongchediScraper:
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
         total = sum(r for r in results if isinstance(r, int))
+
+        # 补采失败的请求
+        if self._retry_queue:
+            failed = self._retry_queue.copy()
+            self._retry_queue.clear()
+            logger.info(f"[DCD prices] {series.name}: 补采 {len(failed)} 个失败请求")
+            retry_tasks = [self._fetch_one(s, sp, c) for s, sp, c in failed]
+            retry_results = await asyncio.gather(*retry_tasks, return_exceptions=True)
+            retry_ok = sum(r for r in retry_results if isinstance(r, int))
+            total += retry_ok
+            still_failed = len(self._retry_queue)
+            if still_failed:
+                logger.warning(f"[DCD prices] {series.name}: 补采后仍有 {still_failed} 个请求失败")
+            self._retry_queue.clear()
+
         logger.info(f"[DCD prices] {series.name}: {total} 条报价")
         return total
 
@@ -295,6 +311,7 @@ class DongchediScraper:
                         response_body=resp_text,
                         duration_ms=duration,
                     )
+                    self._retry_queue.append((series, spec, city))
                     return 0
                 if not items:
                     log_api_call(
