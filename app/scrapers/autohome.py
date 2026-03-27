@@ -10,11 +10,10 @@ import asyncio
 import random
 import logging
 import time as _time
-import httpx
 
 from app.models import CarSeries, AhCarSpec, City
 from app.scrapers.base import (
-    safe_request, get_breaker, AUTOHOME_HEADERS, _cn_today,
+    safe_request, get_breaker, create_shared_client, AUTOHOME_HEADERS, _cn_today,
 )
 from app.scrapers.db_ops import (
     upsert_ah_spec, deactivate_ah_missing,
@@ -24,7 +23,7 @@ from app.scrapers.db_ops import (
 
 logger = logging.getLogger(__name__)
 
-AUTOHOME_SEMAPHORE = 10
+AUTOHOME_SEMAPHORE = 20
 
 
 class AutohomeScraper:
@@ -38,26 +37,31 @@ class AutohomeScraper:
     async def run(self, series_list: list[CarSeries], phases: list[str] = None) -> int:
         phases = phases or ["specs", "prices"]
         total = 0
-        if "specs" in phases:
-            for series in series_list:
-                if series.autohome_id:
-                    total += await self.fetch_specs(series)
-        if "dealers" in phases:
-            for series in series_list:
-                if series.autohome_id:
-                    total += await self.fetch_dealers(series)
-        if "prices" in phases:
-            db = self.db_factory()
-            try:
-                cities = db.query(City).filter(
-                    City.is_active == True,
-                    City.ah_city_id.isnot(None),
-                ).all()
-            finally:
-                db.close()
-            for series in series_list:
-                if series.autohome_id:
-                    total += await self.fetch_prices(series, cities)
+        async with create_shared_client() as self._client:
+            if "specs" in phases:
+                for series in series_list:
+                    if series.autohome_id:
+                        total += await self.fetch_specs(series)
+            if "dealers" in phases:
+                for series in series_list:
+                    if series.autohome_id:
+                        total += await self.fetch_dealers(series)
+            if "prices" in phases:
+                db = self.db_factory()
+                try:
+                    cities = db.query(City).filter(
+                        City.is_active == True,
+                        City.ah_city_id.isnot(None),
+                    ).all()
+                finally:
+                    db.close()
+                # series 并行：所有车系同时采集
+                tasks = [
+                    self.fetch_prices(series, cities)
+                    for series in series_list if series.autohome_id
+                ]
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                total += sum(r for r in results if isinstance(r, int))
         return total
 
     # ---------- Spec 采集 ----------
@@ -113,9 +117,8 @@ class AutohomeScraper:
             f"https://www.autohome.com.cn/web-main/car/series/getspeclistresponse"
             f"?seriesid={series_id}&tagid=1&tagname=&cityid=0"
         )
-        async with httpx.AsyncClient() as client:
-            resp = await safe_request(client, url, AUTOHOME_HEADERS,
-                                      platform="autohome", timeout=10)
+        resp = await safe_request(self._client, url, AUTOHOME_HEADERS,
+                                  platform="autohome", timeout=10)
         if resp is None:
             return None, url, ""
         resp_text = resp.text
@@ -177,7 +180,6 @@ class AutohomeScraper:
                 params = json.dumps({"seriesId": series.autohome_id, "provinceId": province_id})
 
                 if items is None:
-                    self.breaker.record_failure()
                     log_api_call(
                         self.db_factory, self.task_id, "autohome", series.id,
                         "dealers", url=url or "", request_params=params,
@@ -220,46 +222,45 @@ class AutohomeScraper:
         page = 1
         first_url = ""
         first_resp_text = ""
-        async with httpx.AsyncClient() as client:
-            while True:
-                url = (
-                    f"https://autoapi.autohome.com.cn/jxsjs/ics/yhz/dealerlq/v1/dealerlist/list/"
-                    f"GetDealerListSeriesNew?_appid=pc&sellPhoneType=1&isNeedDealerImg=0"
-                    f"&seriesId={series_id}&cityId=0&provinceId={province_id}"
-                    f"&countyId=0&pageIndex={page}&pageSize=50&orderType=0"
-                )
-                if page == 1:
-                    first_url = url
-                resp = await safe_request(client, url, AUTOHOME_HEADERS, platform="autohome")
-                if resp is None:
-                    return (None if page == 1 else dealers), first_url, first_resp_text
-                if page == 1:
-                    first_resp_text = resp.text
-                try:
-                    data = resp.json()
-                except Exception:
-                    break
-                if data.get("returncode") != 0 or not data.get("result"):
-                    break
-                result = data["result"]
-                dealer_list = result.get("list", [])
-                if not dealer_list:
-                    break
-                for d in dealer_list:
-                    info = d.get("dealerInfoBaseOut", {})
-                    dealers.append({
-                        "dealer_id": d.get("dealerId"),
-                        "dealer_name": info.get("dealerName", ""),
-                        "short_name": info.get("companySimple", ""),
-                        "province": info.get("provinceName", ""),
-                        "city": info.get("cityName", ""),
-                        "dealer_type": info.get("kindStr") or ("4S店" if info.get("kindId") == 1 else ""),
-                        "address": info.get("address", ""),
-                    })
-                if page >= result.get("pagecount", 1):
-                    break
-                page += 1
-                await asyncio.sleep(random.uniform(0.05, 0.1))
+        while True:
+            url = (
+                f"https://autoapi.autohome.com.cn/jxsjs/ics/yhz/dealerlq/v1/dealerlist/list/"
+                f"GetDealerListSeriesNew?_appid=pc&sellPhoneType=1&isNeedDealerImg=0"
+                f"&seriesId={series_id}&cityId=0&provinceId={province_id}"
+                f"&countyId=0&pageIndex={page}&pageSize=50&orderType=0"
+            )
+            if page == 1:
+                first_url = url
+            resp = await safe_request(self._client, url, AUTOHOME_HEADERS, platform="autohome")
+            if resp is None:
+                return (None if page == 1 else dealers), first_url, first_resp_text
+            if page == 1:
+                first_resp_text = resp.text
+            try:
+                data = resp.json()
+            except Exception:
+                break
+            if data.get("returncode") != 0 or not data.get("result"):
+                break
+            result = data["result"]
+            dealer_list = result.get("list", [])
+            if not dealer_list:
+                break
+            for d in dealer_list:
+                info = d.get("dealerInfoBaseOut", {})
+                dealers.append({
+                    "dealer_id": d.get("dealerId"),
+                    "dealer_name": info.get("dealerName", ""),
+                    "short_name": info.get("companySimple", ""),
+                    "province": info.get("provinceName", ""),
+                    "city": info.get("cityName", ""),
+                    "dealer_type": info.get("kindStr") or ("4S店" if info.get("kindId") == 1 else ""),
+                    "address": info.get("address", ""),
+                })
+            if page >= result.get("pagecount", 1):
+                break
+            page += 1
+            await asyncio.sleep(random.uniform(0.05, 0.1))
         return dealers, first_url, first_resp_text
 
     # ---------- Price 采集 ----------
@@ -322,7 +323,6 @@ class AutohomeScraper:
 
                 params = json.dumps({"specId": spec.ah_spec_id, "cityId": city_id, "provinceId": province_id})
                 if items is None:
-                    self.breaker.record_failure()
                     log_api_call(
                         self.db_factory, self.task_id, "autohome", series.id,
                         "prices", url=url or "",
@@ -331,6 +331,7 @@ class AutohomeScraper:
                         error_msg="价格API请求失败",
                         response_body=resp_text,
                         duration_ms=duration,
+                        city=city.name,
                     )
                     self._retry_queue.append((series, spec, city))
                     return 0
@@ -343,6 +344,7 @@ class AutohomeScraper:
                         error_type="empty_data",
                         response_body=resp_text,
                         duration_ms=duration,
+                        city=city.name,
                     )
                     return 0
 
@@ -353,6 +355,7 @@ class AutohomeScraper:
                     success=True, http_status=200,
                     response_body=resp_text,
                     duration_ms=duration,
+                    city=city.name,
                 )
 
                 today = _cn_today()
@@ -400,50 +403,49 @@ class AutohomeScraper:
         page = 1
         first_url = ""
         first_resp_text = ""
-        async with httpx.AsyncClient() as client:
-            while True:
-                url = (
-                    f"https://autoapi.autohome.com.cn/jxsjs/ics/yhz/dealerlq/v1/dealerlist/list/"
-                    f"GetDealerListSpecNew?_appid=pc&sellPhoneType=1&isNeedDealerImg=0"
-                    f"&specId={spec_id}&cityId={city_id}&provinceId={province_id}"
-                    f"&countyId=0&pageIndex={page}&pageSize=50&orderType=0"
-                )
-                if page == 1:
-                    first_url = url
-                resp = await safe_request(client, url, AUTOHOME_HEADERS, platform="autohome")
-                if resp is None:
-                    return (None if page == 1 else dealers), first_url, first_resp_text
-                if page == 1:
-                    first_resp_text = resp.text
-                try:
-                    data = resp.json()
-                except Exception:
-                    break
-                if data.get("returncode") != 0 or not data.get("result"):
-                    break
-                result = data["result"]
-                dealer_list = result.get("list", [])
-                if not dealer_list:
-                    break
-                for d in dealer_list:
-                    info = d.get("dealerInfoBaseOut", {})
-                    news_price = d.get("minNewsPrice") or 0
-                    original_price = d.get("minOriginalPrice") or 0
-                    if not news_price and not original_price:
-                        continue
-                    dealers.append({
-                        "dealer_id": d.get("dealerId"),
-                        "dealer_name": info.get("dealerName", ""),
-                        "province": info.get("provinceName", ""),
-                        "city": info.get("cityName", ""),
-                        "dealer_city_id": info.get("cityId"),
-                        "dealer_type": info.get("kindStr", "4S店"),
-                        "address": info.get("address", ""),
-                        "news_price": news_price,
-                        "original_price": original_price,
-                    })
-                if page >= result.get("pagecount", 1):
-                    break
-                page += 1
-                await asyncio.sleep(random.uniform(0.05, 0.1))
+        while True:
+            url = (
+                f"https://autoapi.autohome.com.cn/jxsjs/ics/yhz/dealerlq/v1/dealerlist/list/"
+                f"GetDealerListSpecNew?_appid=pc&sellPhoneType=1&isNeedDealerImg=0"
+                f"&specId={spec_id}&cityId={city_id}&provinceId={province_id}"
+                f"&countyId=0&pageIndex={page}&pageSize=50&orderType=0"
+            )
+            if page == 1:
+                first_url = url
+            resp = await safe_request(self._client, url, AUTOHOME_HEADERS, platform="autohome")
+            if resp is None:
+                return (None if page == 1 else dealers), first_url, first_resp_text
+            if page == 1:
+                first_resp_text = resp.text
+            try:
+                data = resp.json()
+            except Exception:
+                break
+            if data.get("returncode") != 0 or not data.get("result"):
+                break
+            result = data["result"]
+            dealer_list = result.get("list", [])
+            if not dealer_list:
+                break
+            for d in dealer_list:
+                info = d.get("dealerInfoBaseOut", {})
+                news_price = d.get("minNewsPrice") or 0
+                original_price = d.get("minOriginalPrice") or 0
+                if not news_price and not original_price:
+                    continue
+                dealers.append({
+                    "dealer_id": d.get("dealerId"),
+                    "dealer_name": info.get("dealerName", ""),
+                    "province": info.get("provinceName", ""),
+                    "city": info.get("cityName", ""),
+                    "dealer_city_id": info.get("cityId"),
+                    "dealer_type": info.get("kindStr", "4S店"),
+                    "address": info.get("address", ""),
+                    "news_price": news_price,
+                    "original_price": original_price,
+                })
+            if page >= result.get("pagecount", 1):
+                break
+            page += 1
+            await asyncio.sleep(random.uniform(0.05, 0.1))
         return dealers, first_url, first_resp_text

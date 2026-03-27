@@ -12,11 +12,11 @@ import random
 import logging
 import time as _time
 import urllib.parse
-import httpx
 
 from app.models import CarSeries, YcCarSpec, City
 from app.scrapers.base import (
-    safe_request, get_breaker, YICHE_HEADERS, YICHE_PC_CID,
+    safe_request, get_breaker, create_shared_client,
+    YICHE_HEADERS, YICHE_PC_CID,
     YICHE_PC_ENCRYPT_KEY, _cn_today, yiche_decrypt,
 )
 from app.scrapers.db_ops import (
@@ -27,7 +27,7 @@ from app.scrapers.db_ops import (
 
 logger = logging.getLogger(__name__)
 
-YICHE_SEMAPHORE = 5
+YICHE_SEMAPHORE = 10
 
 
 def _yiche_sign(param_str: str, timestamp: str) -> str:
@@ -64,30 +64,36 @@ class YicheScraper:
     async def run(self, series_list: list[CarSeries], phases: list[str] = None) -> int:
         phases = phases or ["specs", "prices"]
         total = 0
-        if "specs" in phases:
-            for series in series_list:
-                if series.yiche_slug and series.yiche_slug.isdigit():
-                    total += await self.fetch_specs(series)
-        # dealers 和 prices 都需要 cities
-        need_cities = "dealers" in phases or "prices" in phases
-        cities = []
-        if need_cities:
-            db = self.db_factory()
-            try:
-                cities = db.query(City).filter(
-                    City.is_active == True,
-                    City.yiche_city_id.isnot(None),
-                ).all()
-            finally:
-                db.close()
-        if "dealers" in phases:
-            for series in series_list:
-                if series.yiche_slug and series.yiche_slug.isdigit():
-                    total += await self.fetch_dealers(series, cities)
-        if "prices" in phases:
-            for series in series_list:
-                if series.yiche_slug and series.yiche_slug.isdigit():
-                    total += await self.fetch_prices(series, cities)
+        async with create_shared_client() as self._client:
+            if "specs" in phases:
+                for series in series_list:
+                    if series.yiche_slug and series.yiche_slug.isdigit():
+                        total += await self.fetch_specs(series)
+            # dealers 和 prices 都需要 cities
+            need_cities = "dealers" in phases or "prices" in phases
+            cities = []
+            if need_cities:
+                db = self.db_factory()
+                try:
+                    cities = db.query(City).filter(
+                        City.is_active == True,
+                        City.yiche_city_id.isnot(None),
+                    ).all()
+                finally:
+                    db.close()
+            if "dealers" in phases:
+                for series in series_list:
+                    if series.yiche_slug and series.yiche_slug.isdigit():
+                        total += await self.fetch_dealers(series, cities)
+            if "prices" in phases:
+                # series 并行：所有车系同时采集
+                tasks = [
+                    self.fetch_prices(series, cities)
+                    for series in series_list
+                    if series.yiche_slug and series.yiche_slug.isdigit()
+                ]
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                total += sum(r for r in results if isinstance(r, int))
         return total
 
     # ---------- Spec 采集 ----------
@@ -144,8 +150,7 @@ class YicheScraper:
             f"https://mapi.yiche.com/web_api/car_model_api/api/v1/car/car_list_condition"
             f"?cid={YICHE_PC_CID}&param={urllib.parse.quote(param_str)}"
         )
-        async with httpx.AsyncClient() as client:
-            resp = await safe_request(client, url, headers, timeout=10, platform="yiche")
+        resp = await safe_request(self._client, url, headers, timeout=10, platform="yiche")
         if resp is None:
             return None, url, ""
         resp_text = resp.text
@@ -214,12 +219,12 @@ class YicheScraper:
                 duration = int((_time.monotonic() - start) * 1000)
 
                 if items is None:
-                    self.breaker.record_failure()
                     log_api_call(
                         self.db_factory, self.task_id, "yiche", series.id,
                         "dealers", url=url or "", success=False,
                         error_type="timeout", error_msg="经销商API请求失败",
                         response_body=resp_text, duration_ms=duration,
+                        city=city.name,
                     )
                     return 0
 
@@ -227,6 +232,7 @@ class YicheScraper:
                     self.db_factory, self.task_id, "yiche", series.id,
                     "dealers", url=url or "", success=True, http_status=200,
                     response_body=resp_text, duration_ms=duration,
+                    city=city.name,
                 )
 
                 count = 0
@@ -310,7 +316,6 @@ class YicheScraper:
                 duration = int((_time.monotonic() - start) * 1000)
 
                 if items is None:
-                    self.breaker.record_failure()
                     log_api_call(
                         self.db_factory, self.task_id, "yiche", series.id,
                         "prices", url=url or "",
@@ -319,6 +324,7 @@ class YicheScraper:
                         error_msg="请求失败/超时",
                         response_body=resp_text,
                         duration_ms=duration,
+                        city=city.name,
                     )
                     self._retry_queue.append((series, spec, city))
                     return 0
@@ -331,6 +337,7 @@ class YicheScraper:
                         error_type="empty_data",
                         response_body=resp_text,
                         duration_ms=duration,
+                        city=city.name,
                     )
                     return 0
 
@@ -341,6 +348,7 @@ class YicheScraper:
                     success=True, http_status=200,
                     response_body=resp_text,
                     duration_ms=duration,
+                    city=city.name,
                 )
 
                 today = _cn_today()
@@ -385,53 +393,52 @@ class YicheScraper:
         page = 1
         first_url = ""
         first_resp_text = ""
-        async with httpx.AsyncClient() as client:
-            while True:
-                param_obj = {
-                    "carId": car_id, "serialId": serial_id,
-                    "pageSize": 20, "currentPage": page, "areaId": "",
-                }
-                param_str = json.dumps(param_obj, separators=(",", ":"))
-                headers = _yiche_build_headers(param_str, city_id)
-                url = (
-                    f"https://mapi.yiche.com/web_api/dealer_api/api/v1/dealer/car_dealers"
-                    f"?cid={YICHE_PC_CID}&param={urllib.parse.quote(param_str)}"
-                )
-                if page == 1:
-                    first_url = url
-                resp = await safe_request(
-                    client, url, headers,
-                    timeout=5, max_retries=1, platform="yiche",
-                )
-                if resp is None:
-                    return (None if page == 1 else results), first_url, first_resp_text
-                if page == 1:
-                    first_resp_text = resp.text
-                try:
-                    data = resp.json()
-                    if data.get("status") != "1" or not data.get("data"):
-                        break
-                    dl = data["data"].get("list", [])
-                    if not dl:
-                        break
-                    for d in dl:
-                        # 优先解密 fullName，失败则回退 vendorNameContainType
-                        name = yiche_decrypt(d.get("fullName", "")) or d.get("vendorNameContainType", d.get("name", ""))
-                        address = yiche_decrypt(d.get("address", ""))
-                        results.append({
-                            "dealer_id": d.get("id"),
-                            "dealer_name": name,
-                            "dealer_price": d.get("carMinPrice"),
-                            "favorable_price": d.get("favorablePrice"),
-                            "city_name": d.get("dealerCityName", ""),
-                            "dealer_city_id": d.get("dealerCityId"),
-                            "address": address,
-                        })
-                    count = data["data"].get("count", 0)
-                    if page * 20 >= count:
-                        break
-                    page += 1
-                    await asyncio.sleep(random.uniform(0.1, 0.3))
-                except Exception:
+        while True:
+            param_obj = {
+                "carId": car_id, "serialId": serial_id,
+                "pageSize": 20, "currentPage": page, "areaId": "",
+            }
+            param_str = json.dumps(param_obj, separators=(",", ":"))
+            headers = _yiche_build_headers(param_str, city_id)
+            url = (
+                f"https://mapi.yiche.com/web_api/dealer_api/api/v1/dealer/car_dealers"
+                f"?cid={YICHE_PC_CID}&param={urllib.parse.quote(param_str)}"
+            )
+            if page == 1:
+                first_url = url
+            resp = await safe_request(
+                self._client, url, headers,
+                timeout=5, max_retries=1, platform="yiche",
+            )
+            if resp is None:
+                return (None if page == 1 else results), first_url, first_resp_text
+            if page == 1:
+                first_resp_text = resp.text
+            try:
+                data = resp.json()
+                if data.get("status") != "1" or not data.get("data"):
                     break
+                dl = data["data"].get("list", [])
+                if not dl:
+                    break
+                for d in dl:
+                    # 优先解密 fullName，失败则回退 vendorNameContainType
+                    name = yiche_decrypt(d.get("fullName", "")) or d.get("vendorNameContainType", d.get("name", ""))
+                    address = yiche_decrypt(d.get("address", ""))
+                    results.append({
+                        "dealer_id": d.get("id"),
+                        "dealer_name": name,
+                        "dealer_price": d.get("carMinPrice"),
+                        "favorable_price": d.get("favorablePrice"),
+                        "city_name": d.get("dealerCityName", ""),
+                        "dealer_city_id": d.get("dealerCityId"),
+                        "address": address,
+                    })
+                count = data["data"].get("count", 0)
+                if page * 20 >= count:
+                    break
+                page += 1
+                await asyncio.sleep(random.uniform(0.1, 0.3))
+            except Exception:
+                break
         return results, first_url, first_resp_text

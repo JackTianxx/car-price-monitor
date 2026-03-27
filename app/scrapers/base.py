@@ -58,6 +58,17 @@ _PROXY_POOL_TTL = 55  # 整批IP的存活时间（秒），超过后拉新批次
 _PROXY_FETCH_INTERVAL = 5  # 拉取API最小间隔（防刷）
 
 
+def _is_tunnel_mode() -> bool:
+    """隧道模式：有 PROXY_URL 但没有 PROXY_API（固定代理地址，每请求自动换IP）"""
+    return bool(PROXY_URL) and not bool(PROXY_API)
+
+
+def create_shared_client(timeout: int = 15) -> httpx.AsyncClient:
+    """创建共享 httpx client（隧道模式带代理，否则不带）"""
+    proxy = PROXY_URL if _is_tunnel_mode() else None
+    return httpx.AsyncClient(proxy=proxy, timeout=timeout)
+
+
 def _parse_proxy_line(line: str) -> str:
     """解析代理行：支持 ip:port 和 ip:port:user:pass 两种格式"""
     parts = line.split(":")
@@ -217,14 +228,14 @@ _limiters: dict[str, AdaptiveRateLimiter] = {}
 
 def get_breaker(platform: str) -> CircuitBreaker:
     if platform not in _breakers:
-        _breakers[platform] = CircuitBreaker(platform, fail_threshold=10, recover_after=300)
+        _breakers[platform] = CircuitBreaker(platform, fail_threshold=30, recover_after=300)
     return _breakers[platform]
 
 
 def get_limiter(platform: str) -> AdaptiveRateLimiter:
     if platform not in _limiters:
         # 有代理时降低基础间隔（每次换IP，单IP限速风险低）
-        base = 0.05 if (PROXY_URL or PROXY_API) else 0.15
+        base = 0.02 if (PROXY_URL or PROXY_API) else 0.15
         _limiters[platform] = AdaptiveRateLimiter(platform, base_interval=base, max_interval=15.0)
     return _limiters[platform]
 
@@ -316,19 +327,22 @@ async def safe_request(
         breaker.record_skip()
         return None
 
-    if limiter:
+    # 有代理时不再等待 rate limiter（IP轮换天然防限速）
+    if limiter and not (PROXY_URL or PROXY_API):
         await limiter.wait()
 
     headers = {**headers, "User-Agent": random.choice(USER_AGENTS)}
+    _last_was_anticrawl = False  # 追踪最后一次失败是否为反爬
     for attempt in range(max_retries):
         try:
             proxy = await _get_proxy()
-            # 有代理时每次重建 client 以获取新 IP
-            if proxy:
+            if proxy and not _is_tunnel_mode():
+                # IP池模式：每次请求新建 client 以获取不同IP
                 async with httpx.AsyncClient(proxy=proxy) as proxy_client:
                     resp = await proxy_client.get(url, headers=headers, timeout=timeout,
                                                    follow_redirects=follow_redirects)
             else:
+                # 隧道模式或无代理：复用调用方传入的 client
                 resp = await client.get(url, headers=headers, timeout=timeout,
                                         follow_redirects=follow_redirects)
             if resp.status_code == 407:
@@ -343,6 +357,7 @@ async def safe_request(
                         breaker.record_failure()
                 return None
             if resp.status_code in (403, 429):
+                _last_was_anticrawl = True
                 if limiter:
                     limiter.on_rate_limited()
                 await _rotate_proxy()  # 被封，强制换IP
@@ -376,6 +391,8 @@ async def safe_request(
             wait = (2 ** attempt) + random.uniform(0.5, 1.5)
             logger.warning(f"[网络错误] {type(e).__name__} @ {url}，换IP+{wait:.1f}s 后重试")
             await asyncio.sleep(wait)
+            _last_was_anticrawl = False
+            # timeout/连接错误不触发熔断（只是网络抖动，不代表被封）
         except Exception as e:
             logger.error(f"[请求异常] {type(e).__name__}: {e} @ {url}")
             if breaker:
@@ -383,9 +400,18 @@ async def safe_request(
             return None
 
     logger.error(f"[放弃] 重试 {max_retries} 次后仍失败: {url}")
-    if breaker:
+    if breaker and _last_was_anticrawl:
         breaker.record_failure()
     return None
+
+
+def mask_proxy_ip(proxy: str) -> str | None:
+    """代理IP脱敏：只保留前两段"""
+    if not proxy:
+        return None
+    parts = proxy.split(":")
+    ip_parts = parts[0].split(".")
+    return f"{ip_parts[0]}.{ip_parts[1]}.x.x" if len(ip_parts) >= 3 else parts[0]
 
 
 # ========== 易车 AES 解密 ==========

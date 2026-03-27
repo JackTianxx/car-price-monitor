@@ -300,19 +300,26 @@ def deactivate_yc_missing(db: Session, series_id: int, active_ids: list[int]):
 
 def upsert_yc_dealer(db: Session, task_id: int,
                      yc_dealer_id: str, name: str,
-                     province: str, city: str, dealer_type: str = "4S店"):
+                     province: str, city: str, dealer_type: str = "4S店",
+                     address: str = ""):
     short = extract_short_name(name)
-    stmt = mysql_insert(YcDealer).values(
+    values = dict(
         yc_dealer_id=yc_dealer_id, name=name, short_name=short,
         province=province, city=city, dealer_type=dealer_type, task_id=task_id,
     )
+    if address:
+        values["address"] = address
+    stmt = mysql_insert(YcDealer).values(**values)
     # province/city 只在 INSERT 时写入，UPDATE 时不覆盖
-    stmt = stmt.on_duplicate_key_update(
+    update_dict = dict(
         name=stmt.inserted.name,
         short_name=stmt.inserted.short_name,
         task_id=stmt.inserted.task_id,
         updated_at=_cn_now(),
     )
+    if address:
+        update_dict["address"] = stmt.inserted.address
+    stmt = stmt.on_duplicate_key_update(**update_dict)
     db.execute(stmt)
 
 
@@ -341,17 +348,20 @@ _log_lock = threading.Lock()
 _LOG_BATCH_SIZE = 50
 
 
-def log_api_call(
-    db_factory, task_id: int, platform: str, series_id: int,
+def _build_log_entry(
+    task_id: int, platform: str, series_id: int,
     api_name: str, url: str = "", request_params: str = "",
     http_status: int = None, biz_status: str = "",
     response_body: str = None,
     success: bool = True,
     error_type: str = None, error_msg: str = None,
     duration_ms: int = 0,
-):
-    """记录 API 调用日志，缓冲到 _LOG_BATCH_SIZE 条后批量写入"""
-    # 生成 URL 解码后的可读版本（中文参数直接可读）
+    city: str = None,
+    attempt_num: int = 1,
+    parent_log_id: int = None,
+    proxy_ip: str = None,
+) -> dict:
+    """构造单条API日志的字典"""
     url_readable = ""
     if url:
         try:
@@ -359,7 +369,7 @@ def log_api_call(
         except Exception:
             url_readable = url[:2000]
 
-    entry = dict(
+    return dict(
         task_id=task_id, platform=platform, series_id=series_id,
         api_name=api_name,
         request_url=(url[:2000] if url else ""),
@@ -372,6 +382,36 @@ def log_api_call(
         error_type=(error_type[:50] if error_type else None),
         error_msg=(error_msg[:500] if error_msg else None),
         duration_ms=duration_ms,
+        city=(city or "")[:32] or None,
+        attempt_num=attempt_num,
+        parent_log_id=parent_log_id,
+        proxy_ip=(proxy_ip or "")[:64] or None,
+    )
+
+
+def log_api_call(
+    db_factory, task_id: int, platform: str, series_id: int,
+    api_name: str, url: str = "", request_params: str = "",
+    http_status: int = None, biz_status: str = "",
+    response_body: str = None,
+    success: bool = True,
+    error_type: str = None, error_msg: str = None,
+    duration_ms: int = 0,
+    city: str = None,
+    attempt_num: int = 1,
+    parent_log_id: int = None,
+    proxy_ip: str = None,
+):
+    """记录 API 调用日志，缓冲到 _LOG_BATCH_SIZE 条后批量写入"""
+    entry = _build_log_entry(
+        task_id=task_id, platform=platform, series_id=series_id,
+        api_name=api_name, url=url, request_params=request_params,
+        http_status=http_status, biz_status=biz_status,
+        response_body=response_body, success=success,
+        error_type=error_type, error_msg=error_msg,
+        duration_ms=duration_ms,
+        city=city, attempt_num=attempt_num,
+        parent_log_id=parent_log_id, proxy_ip=proxy_ip,
     )
 
     batch_to_write = None
@@ -383,6 +423,21 @@ def log_api_call(
 
     if batch_to_write:
         _write_log_batch(db_factory, batch_to_write)
+
+
+def log_api_call_get_id(db_factory, **kwargs) -> int | None:
+    """写入单条API日志并返回其ID（用于重试链的parent_log_id）"""
+    entry = _build_log_entry(**kwargs)
+    try:
+        db = db_factory()
+        obj = ApiCallLog(**entry)
+        db.add(obj)
+        db.commit()
+        log_id = obj.id
+        db.close()
+        return log_id
+    except Exception:
+        return None
 
 
 def flush_api_logs(db_factory):
