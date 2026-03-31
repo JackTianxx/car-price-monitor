@@ -507,8 +507,8 @@
                          class="raw-plat-card" :class="cfg.cls">
                         <div class="rpc-header">{{ cfg.label }}</div>
                         <template v-if="rawSummary.platforms && rawSummary.platforms[pkey]">
-                            <div v-for="dtype in ['spec','dealer']" :key="dtype" class="rpc-row">
-                                <span class="rpc-type">{{ {spec:'车型',dealer:'经销商'}[dtype] }}</span>
+                            <div v-for="dtype in ['spec','dealer','price']" :key="dtype" class="rpc-row">
+                                <span class="rpc-type">{{ {spec:'车型',dealer:'经销商',price:'报价'}[dtype] }}</span>
                                 <span class="rpc-count">{{ rawSummary.platforms[pkey][dtype]?.count || 0 }}</span>
                                 <span class="rpc-meta" v-if="dtype==='dealer'">{{ rawSummary.platforms[pkey][dtype]?.city_count || 0 }}城</span>
                                 <span class="rpc-meta" v-if="dtype==='spec'">{{ rawSummary.platforms[pkey][dtype]?.series_count || 0 }}系</span>
@@ -538,11 +538,11 @@
                         </div>
                     </div>
                     <div style="display:flex;gap:0;margin-bottom:12px;border-bottom:1px solid var(--border)">
-                        <div v-for="t in ['spec','dealer']" :key="t"
+                        <div v-for="t in ['spec','dealer','price']" :key="t"
                              style="padding:6px 16px;cursor:pointer;font-size:12px;font-weight:500;transition:all 0.15s;border-bottom:2px solid transparent;margin-bottom:-1px"
                              :style="rawType === t ? {color:'var(--accent)',borderBottomColor:'var(--accent)'} : {color:'var(--text-secondary)'}"
                              @click="rawType = t; rawPage = 1; loadRawList()">
-                            {{ {spec:'车型',dealer:'经销商'}[t] }}
+                            {{ {spec:'车型',dealer:'经销商',price:'报价'}[t] }}
                         </div>
                     </div>
                     <!-- 筛选栏 -->
@@ -885,7 +885,14 @@
                                     <el-tag :type="specTab.editSeries.dongchedi_id ? 'warning' : 'info'" :effect="specTab.editSeries.dongchedi_id ? 'light' : 'plain'" size="small">{{ specTab.editSeries.dongchedi_id ? '懂车帝 #' + specTab.editSeries.dongchedi_id : '懂车帝 未关联' }}</el-tag>
                                     <el-tag :type="specTab.editSeries.yiche_slug ? 'danger' : 'info'" :effect="specTab.editSeries.yiche_slug ? 'light' : 'plain'" size="small">{{ specTab.editSeries.yiche_slug ? '易车 #' + specTab.editSeries.yiche_slug : '易车 未关联' }}</el-tag>
                                 </div>
-                                <el-table :data="specTab.specs" stripe size="small">
+                                <div v-if="specMergeIds.length >= 2" style="margin-bottom:10px;display:flex;align-items:center;gap:8px;padding:8px 12px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px">
+                                    <span style="font-size:12px;color:#0369a1">已选 {{ specMergeIds.length }} 个车型</span>
+                                    <el-input v-model="specMergeKeepName" placeholder="合并后名称（可选）" size="small" style="width:200px"></el-input>
+                                    <el-button type="primary" size="small" @click="mergeSpecs">合并</el-button>
+                                    <el-button size="small" @click="specMergeIds=[]">取消</el-button>
+                                </div>
+                                <el-table :data="specTab.specs" stripe size="small" @selection-change="rows => specMergeIds = rows.map(r => r.id)">
+                                    <el-table-column type="selection" width="40"></el-table-column>
                                     <el-table-column prop="name" label="车型名称" min-width="200" show-overflow-tooltip></el-table-column>
                                     <el-table-column prop="guide_price" label="指导价(万)" width="90">
                                         <template #default="{row}"><span v-if="row.guide_price" style="font-weight:500">{{ row.guide_price }}</span><span v-else style="color:#c0c4cc">-</span></template>
@@ -893,6 +900,12 @@
                                     <el-table-column prop="autohome_spec_id" label="之家ID" width="80"></el-table-column>
                                     <el-table-column prop="dongchedi_car_id" label="懂车帝ID" width="90"></el-table-column>
                                     <el-table-column prop="yiche_car_id" label="易车ID" width="80"></el-table-column>
+                                    <el-table-column prop="match_status" label="匹配" width="65" align="center">
+                                        <template #default="{row}">
+                                            <el-tag v-if="row.match_status==='manual'" type="warning" size="small" effect="plain">人工</el-tag>
+                                            <el-tag v-else type="success" size="small" effect="plain">自动</el-tag>
+                                        </template>
+                                    </el-table-column>
                                     <el-table-column label="状态" width="55" align="center">
                                         <template #default="{row}"><el-switch v-model="row.is_active" size="small" @change="updateSpec(row.id, 'is_active', row.is_active)"></el-switch></template>
                                     </el-table-column>
@@ -1322,7 +1335,7 @@ const app = createApp({
             if (!p || !p.crawl || !p.origin) return 0;
             const apiTotal = Object.values(p.crawl).reduce((s, v) => s + (typeof v === 'number' ? v : 0), 0);
             const o = p.origin;
-            const dbTotal = (o.ah_specs||0) + (o.dcd_specs||0) + (o.yc_specs||0) + (o.ah_dealers||0) + (o.dcd_dealers||0) + (o.yc_dealers||0);
+            const dbTotal = (o.specs||0) + (o.dealers||0) + (o.prices||0);
             return Math.max(0, apiTotal - dbTotal);
         });
 
@@ -1382,10 +1395,28 @@ const app = createApp({
         }
 
         const specTab = reactive({ brandFilter: '', selectedId: null, selectedName: '', editSeries: {}, specs: [] });
+        const specMergeIds = ref([]);
+        const specMergeKeepName = ref('');
 
         function selectSeries(s) { specTab.selectedId = s.id; specTab.selectedName = s.name; specTab.editSeries = { ...s }; loadSpecs(s.id); }
         async function loadSpecs(seriesId) { specTab.specs = await fetch('/api/specs?series_id=' + seriesId).then(r => r.json()); }
         async function updateSpec(specId, field, value) { await fetch('/api/specs/' + specId + '?' + new URLSearchParams({ [field]: value }), { method: 'PUT' }); }
+        async function mergeSpecs() {
+            if (specMergeIds.value.length < 2) { ElementPlus.ElMessage.warning('至少选择2个车型'); return; }
+            try {
+                const res = await fetch('/api/specs/merge', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ spec_ids: specMergeIds.value, keep_name: specMergeKeepName.value }),
+                }).then(r => r.json());
+                if (res.ok) {
+                    ElementPlus.ElMessage.success(res.msg);
+                    specMergeIds.value = []; specMergeKeepName.value = '';
+                    if (specTab.selectedId) loadSpecs(specTab.selectedId);
+                } else {
+                    ElementPlus.ElMessage.error(res.msg);
+                }
+            } catch (e) { ElementPlus.ElMessage.error('合并失败'); }
+        }
 
         // ========== 采集管理 ==========
         const crawl = reactive({ selectedSeries: [], scope: 'all', sources: ['autohome', 'dongchedi', 'yiche'], loading: false, currentTask: null, pollTimer: null });
@@ -1650,27 +1681,25 @@ const app = createApp({
         }
 
         const rawListCols = computed(() => {
-            const p = rawPlatform.value, t = rawType.value;
-            // spec: id, series_id(+name), platform_id, name, guide_price, is_active, task_id, updated_at
+            const t = rawType.value;
             if (t === 'spec') {
-                const pid = p==='autohome'?'ah_spec_id':p==='dongchedi'?'dcd_car_id':'yc_car_id';
                 return [
                     { prop: 'id', label: 'ID', width: 55 },
+                    { prop: 'platform', label: '平台', width: 70 },
                     { prop: 'series_name', label: '车系', width: 70 },
-                    { prop: pid, label: '平台ID', width: 80 },
-                    { prop: 'name', label: '车型名称', minWidth: 260 },
+                    { prop: 'platform_spec_id', label: '平台ID', width: 80 },
+                    { prop: 'name', label: '车型名称', minWidth: 220 },
                     { prop: 'guide_price', label: '指导价(万)', width: 90 },
                     { prop: 'is_active', label: '在售', width: 55 },
                     { prop: 'task_id', label: '任务ID', width: 65 },
-                    { prop: 'updated_at', label: '更新时间', width: 150 },
+                    { prop: 'created_at', label: '创建时间', width: 150 },
                 ];
             }
-            // dealer: id, platform_id, name, short_name, province, city, dealer_type, address, task_id, updated_at
             if (t === 'dealer') {
-                const did = p==='autohome'?'ah_dealer_id':p==='dongchedi'?'dcd_dealer_id':'yc_dealer_id';
                 return [
                     { prop: 'id', label: 'ID', width: 55 },
-                    { prop: did, label: '平台ID', width: 95 },
+                    { prop: 'platform', label: '平台', width: 70 },
+                    { prop: 'platform_dealer_id', label: '平台ID', width: 95 },
                     { prop: 'name', label: '经销商名称', minWidth: 200 },
                     { prop: 'short_name', label: '简称', minWidth: 120 },
                     { prop: 'province', label: '省份', width: 65 },
@@ -1678,7 +1707,21 @@ const app = createApp({
                     { prop: 'dealer_type', label: '类型', width: 65 },
                     { prop: 'address', label: '地址', minWidth: 200 },
                     { prop: 'task_id', label: '任务ID', width: 65 },
-                    { prop: 'updated_at', label: '更新时间', width: 150 },
+                    { prop: 'created_at', label: '创建时间', width: 150 },
+                ];
+            }
+            if (t === 'price') {
+                return [
+                    { prop: 'id', label: 'ID', width: 55 },
+                    { prop: 'platform', label: '平台', width: 70 },
+                    { prop: 'series_id', label: '车系ID', width: 65 },
+                    { prop: 'platform_dealer_id', label: '经销商ID', width: 95 },
+                    { prop: 'spec_name', label: '车型', minWidth: 200 },
+                    { prop: 'dealer_price', label: '报价(万)', width: 85 },
+                    { prop: 'guide_price', label: '指导价(万)', width: 90 },
+                    { prop: 'discount', label: '优惠(万)', width: 80 },
+                    { prop: 'task_id', label: '任务ID', width: 65 },
+                    { prop: 'created_at', label: '创建时间', width: 150 },
                 ];
             }
             // fallback
@@ -1784,7 +1827,7 @@ const app = createApp({
             taskDetailVisible, taskDetail, openTaskDetail, pipelineDedupCount,
             failLogFilter, failLogs, loadFailLogs, onCityFailClick,
             seriesList, showAddSeries, newSeries, loadSeries, addSeries, updateSeriesField, resetNewSeries, searchSeriesIds, deleteSeries,
-            specTab, selectSeries, loadSpecs, updateSpec,
+            specTab, selectSeries, loadSpecs, updateSpec, specMergeIds, specMergeKeepName, mergeSpecs,
             crawl, crawlHistory, startCrawl, statusTagType, loadCrawlHistory,
             schedule, scheduleTimeStr, toggleSchedule, updateScheduleTime,
             dealerFilter, dealers, dealerStats, loadDealers, loadDealerStats,
