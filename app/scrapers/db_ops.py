@@ -1,6 +1,6 @@
 """
-采集 DB 操作层（ETL 重构版）
-- 平台表 upsert：upsert_ah_spec / upsert_ah_dealer / upsert_dealer_price 等
+采集 DB 操作层（三层架构版）
+- insert_origin_spec / insert_origin_dealer / insert_origin_price: 快照层写入
 - log_api_call / flush_api_logs: API 调用日志（批量缓冲写入）
 - cleanup_origin_tables: 过期 origin 数据清理
 - extract_short_name / fuzzy_match_dealer: 经销商匹配工具（供 sync.py 使用）

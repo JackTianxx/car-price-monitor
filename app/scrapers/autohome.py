@@ -1,9 +1,9 @@
 """
-汽车之家采集器（ETL 重构版）
+汽车之家采集器（三层架构版）
 
-spec 采集：getspeclistresponse（state=20/30 过滤在售）
-price 采集：GetDealerListSpecNew（spec × city 全量并发）
-写入目标：ah_car_spec / ah_dealer / ah_price（Platform Layer）
+spec 采集：getspeclistresponse（state=20/30 过滤在售）→ origin_spec
+dealer 采集：GetDealerListSeriesNew（按省份）→ origin_dealer
+price 采集：getdealerspeclist（dealer×series）→ origin_price
 """
 import json
 import asyncio

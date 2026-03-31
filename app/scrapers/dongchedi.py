@@ -1,9 +1,9 @@
 """
-懂车帝采集器（ETL 重构版）
+懂车帝采集器（三层架构版）
 
-spec 采集：car_list（tab_list[0]=online_all 过滤在售）
-price 采集：car_dealer_list（car × city 全量并发）
-写入目标：dcd_car_spec / dcd_dealer / dcd_price（Platform Layer）
+spec 采集：car_list（tab_list[0]=online_all 过滤在售）→ origin_spec
+dealer 采集：car_dealer_list（car × city）→ origin_dealer
+price 采集：get_car_list（dealer×series）→ origin_price
 """
 import json
 import re

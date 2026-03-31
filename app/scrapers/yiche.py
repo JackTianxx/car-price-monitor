@@ -1,9 +1,8 @@
 """
-易车网采集器（ETL 重构版）
+易车网采集器（三层架构版）
 
-spec 采集：car_list_condition（onSaleCarList 已是在售款）
-dealer 采集：car_dealers（car × city 全量并发）
-写入目标：yc_car_spec / yc_dealer（Platform Layer）
+spec 采集：car_list_condition（onSaleCarList 已是在售款）→ origin_spec
+dealer 采集：car_dealers（car × city）→ origin_dealer
 注：prices 阶段暂时跳过，dealer×series 接口待定
 """
 import json
