@@ -6,11 +6,10 @@ from sqlalchemy import func, distinct, case, text
 from app.database import get_db, SessionLocal
 from app.models import (
     CrawlTask, CarSeries, CarSpec, Dealer, DealerPrice, City,
-    AhCarSpec, AhDealer, AhPrice, DcdCarSpec, DcdDealer, DcdPrice,
-    YcCarSpec, YcDealer, YcPrice, ApiCallLog,
+    AhCarSpec, AhDealer, DcdCarSpec, DcdDealer,
+    YcCarSpec, YcDealer, ApiCallLog,
 )
-from app.orchestrator import run_full
-from app.scrapers.base import _breakers, _limiters
+from app.orchestrator import run_specs, run_dealers, run_prices
 from app.scrapers.search import (
     discover_all_platform_ids,
     autohome_search_series,
@@ -29,9 +28,9 @@ def _count_matched(db, platform, dtype, task_id):
     MATCH_MAP = {
         ("autohome", "spec"): (AhCarSpec, "ah_spec_id", CarSpec, "autohome_spec_id"),
         ("autohome", "dealer"): (AhDealer, "ah_dealer_id", Dealer, "autohome_dealer_id"),
-        ("dongchedi", "spec"): (DcdCarSpec, "dcd_spec_id", CarSpec, "dongchedi_car_id"),
+        ("dongchedi", "spec"): (DcdCarSpec, "dcd_car_id", CarSpec, "dongchedi_car_id"),
         ("dongchedi", "dealer"): (DcdDealer, "dcd_dealer_id", Dealer, "dongchedi_dealer_id"),
-        ("yiche", "spec"): (YcCarSpec, "yc_spec_id", CarSpec, "yiche_car_id"),
+        ("yiche", "spec"): (YcCarSpec, "yc_car_id", CarSpec, "yiche_car_id"),
         ("yiche", "dealer"): (YcDealer, "yc_dealer_id", Dealer, "yiche_dealer_id"),
     }
     mapping = MATCH_MAP.get((platform, dtype))
@@ -46,7 +45,7 @@ def _count_matched(db, platform, dtype, task_id):
 
 def _reverse_match_spec(db, platform, row):
     field_map = {"autohome": "autohome_spec_id", "dongchedi": "dongchedi_car_id", "yiche": "yiche_car_id"}
-    plat_id_fields = {"autohome": "ah_spec_id", "dongchedi": "dcd_spec_id", "yiche": "yc_spec_id"}
+    plat_id_fields = {"autohome": "ah_spec_id", "dongchedi": "dcd_car_id", "yiche": "yc_car_id"}
     pid_field = plat_id_fields.get(platform)
     if not pid_field or not hasattr(row, pid_field):
         return None
@@ -168,13 +167,13 @@ async def add_series(
         series_id=s.id,
         source="autohome,dongchedi,yiche",
         scope="single",
-        task_type="full",
+        task_type="specs",
         status="pending",
     )
     db.add(auto_task)
     db.commit()
     db.refresh(auto_task)
-    asyncio.create_task(run_full(auto_task.id, SessionLocal, ["autohome", "dongchedi", "yiche"]))
+    asyncio.create_task(run_specs(auto_task.id, SessionLocal, ["autohome", "dongchedi", "yiche"]))
 
     return {"id": s.id, "message": f"已添加「{name}」", "discovered": discovered, "task_id": auto_task.id}
 
@@ -327,35 +326,24 @@ def update_city(
 
 @router.get("/dealers/stats")
 def dealer_stats(db: Session = Depends(get_db)):
-    """经销商统计概览"""
-    total = db.query(func.count(Dealer.id)).filter(Dealer.is_active == True).scalar() or 0
-    unmatched = db.query(func.count(Dealer.id)).filter(
-        Dealer.is_active == True, Dealer.match_status == "unmatched"
-    ).scalar() or 0
-    auto_matched = db.query(func.count(Dealer.id)).filter(
-        Dealer.is_active == True, Dealer.match_status == "auto_matched"
-    ).scalar() or 0
-    manual_matched = db.query(func.count(Dealer.id)).filter(
-        Dealer.is_active == True, Dealer.match_status == "manual_matched"
-    ).scalar() or 0
-    # 平台覆盖
-    has_autohome = db.query(func.count(Dealer.id)).filter(
-        Dealer.is_active == True, Dealer.autohome_dealer_id.isnot(None)
-    ).scalar() or 0
-    has_dongchedi = db.query(func.count(Dealer.id)).filter(
-        Dealer.is_active == True, Dealer.dongchedi_dealer_id.isnot(None)
-    ).scalar() or 0
-    has_yiche = db.query(func.count(Dealer.id)).filter(
-        Dealer.is_active == True, Dealer.yiche_dealer_id.isnot(None)
-    ).scalar() or 0
+    """经销商统计概览（单条SQL条件聚合）"""
+    row = db.query(
+        func.count(Dealer.id).label("total"),
+        func.sum(case((Dealer.match_status == "unmatched", 1), else_=0)).label("unmatched"),
+        func.sum(case((Dealer.match_status == "auto_matched", 1), else_=0)).label("auto_matched"),
+        func.sum(case((Dealer.match_status == "manual_matched", 1), else_=0)).label("manual_matched"),
+        func.sum(case((Dealer.autohome_dealer_id.isnot(None), 1), else_=0)).label("has_autohome"),
+        func.sum(case((Dealer.dongchedi_dealer_id.isnot(None), 1), else_=0)).label("has_dongchedi"),
+        func.sum(case((Dealer.yiche_dealer_id.isnot(None), 1), else_=0)).label("has_yiche"),
+    ).filter(Dealer.is_active == True).first()
     return {
-        "total": total,
-        "unmatched": unmatched,
-        "auto_matched": auto_matched,
-        "manual_matched": manual_matched,
-        "has_autohome": has_autohome,
-        "has_dongchedi": has_dongchedi,
-        "has_yiche": has_yiche,
+        "total": int(row.total or 0),
+        "unmatched": int(row.unmatched or 0),
+        "auto_matched": int(row.auto_matched or 0),
+        "manual_matched": int(row.manual_matched or 0),
+        "has_autohome": int(row.has_autohome or 0),
+        "has_dongchedi": int(row.has_dongchedi or 0),
+        "has_yiche": int(row.has_yiche or 0),
     }
 
 
@@ -690,27 +678,21 @@ def unlink_dealer(dealer_id: int, platform: str, db: Session = Depends(get_db)):
 
 @router.get("/dealers/workbench/progress")
 def workbench_progress(db: Session = Depends(get_db)):
-    """匹配工作台进度：按城市统计未完全匹配（<3个平台ID）的 unified dealer 数量"""
-    all_dealers = db.query(Dealer).filter(Dealer.is_active == True).all()
-    city_stats = {}
-    for d in all_dealers:
-        if not d.city:
-            continue
-        if d.city not in city_stats:
-            city_stats[d.city] = {"pending": 0, "total": 0}
-        city_stats[d.city]["total"] += 1
-        platform_count = sum([
-            bool(d.autohome_dealer_id),
-            bool(d.dongchedi_dealer_id),
-            bool(d.yiche_dealer_id),
-        ])
-        if platform_count < 3:
-            city_stats[d.city]["pending"] += 1
-
-    result = [{"city": city, "pending": s["pending"], "total": s["total"]}
-              for city, s in city_stats.items()]
-    result.sort(key=lambda x: (-x["pending"], x["city"]))
-    return result
+    """匹配工作台进度：按城市统计未完全匹配（<3个平台ID）的 unified dealer 数量（纯SQL聚合）"""
+    rows = db.execute(text("""
+        SELECT city,
+               COUNT(*) AS total,
+               SUM(CASE WHEN (
+                   (autohome_dealer_id IS NOT NULL) +
+                   (dongchedi_dealer_id IS NOT NULL) +
+                   (yiche_dealer_id IS NOT NULL)
+               ) < 3 THEN 1 ELSE 0 END) AS pending
+        FROM dealer
+        WHERE is_active = 1 AND city IS NOT NULL AND city != ''
+        GROUP BY city
+        ORDER BY pending DESC, city
+    """)).fetchall()
+    return [{"city": r[0], "pending": int(r[2]), "total": int(r[1])} for r in rows]
 
 
 @router.get("/dealers/workbench/v2")
@@ -796,34 +778,85 @@ def dealer_workbench_v2(city: str, db: Session = Depends(get_db)):
 
 # ========== 采集任务 ==========
 
-@router.post("/crawl/start")
-async def start_crawl(
-    series_name: str,
-    sources: str = "autohome,dongchedi,yiche",
-    scope: str = "single",
-    db: Session = Depends(get_db),
+@router.post("/crawl/specs")
+async def start_crawl_specs(
+    series_names: str = "", sources: str = "autohome,dongchedi,yiche",
+    scope: str = "all", db: Session = Depends(get_db),
 ):
-    """启动采集任务（specs → sync_specs → prices → sync_dealers → sync_prices）"""
+    """启动车型采集"""
     source_list = [s.strip() for s in sources.split(",") if s.strip()]
+    names = [n.strip() for n in series_names.split(",") if n.strip()]
+    if scope == "multi" and not names:
+        return {"error": "请至少选择一个车系"}
+    display_name = "全量" if scope == "all" else ",".join(names)
     series_id = None
-    if scope == "single" and series_name != "全量":
-        series = db.query(CarSeries).filter(CarSeries.name == series_name).first()
-        if series:
-            series_id = series.id
-
+    if scope == "multi" and len(names) == 1:
+        s = db.query(CarSeries).filter(CarSeries.name == names[0]).first()
+        if s:
+            series_id = s.id
     task = CrawlTask(
-        series_name=series_name,
-        series_id=series_id,
-        source=",".join(source_list),
-        scope=scope,
-        task_type="full",
+        series_name=display_name, series_id=series_id,
+        source=",".join(source_list), scope=scope, task_type="specs",
     )
     db.add(task)
     db.commit()
     db.refresh(task)
+    asyncio.create_task(run_specs(task.id, SessionLocal, source_list))
+    return {"task_id": task.id, "message": f"已启动「{display_name}」车型采集"}
 
-    asyncio.create_task(run_full(task.id, SessionLocal, source_list))
-    return {"task_id": task.id, "message": f"已启动「{series_name}」采集任务 (sources={','.join(source_list)})"}
+
+@router.post("/crawl/dealers")
+async def start_crawl_dealers(
+    series_names: str = "", sources: str = "autohome,dongchedi,yiche",
+    scope: str = "all", db: Session = Depends(get_db),
+):
+    """启动经销商采集"""
+    source_list = [s.strip() for s in sources.split(",") if s.strip()]
+    names = [n.strip() for n in series_names.split(",") if n.strip()]
+    if scope == "multi" and not names:
+        return {"error": "请至少选择一个车系"}
+    display_name = "全量" if scope == "all" else ",".join(names)
+    series_id = None
+    if scope == "multi" and len(names) == 1:
+        s = db.query(CarSeries).filter(CarSeries.name == names[0]).first()
+        if s:
+            series_id = s.id
+    task = CrawlTask(
+        series_name=display_name, series_id=series_id,
+        source=",".join(source_list), scope=scope, task_type="dealers",
+    )
+    db.add(task)
+    db.commit()
+    db.refresh(task)
+    asyncio.create_task(run_dealers(task.id, SessionLocal, source_list))
+    return {"task_id": task.id, "message": f"已启动「{display_name}」经销商采集"}
+
+
+@router.post("/crawl/prices")
+async def start_crawl_prices(
+    series_names: str = "", sources: str = "autohome,dongchedi,yiche",
+    scope: str = "all", db: Session = Depends(get_db),
+):
+    """启动报价采集"""
+    source_list = [s.strip() for s in sources.split(",") if s.strip()]
+    names = [n.strip() for n in series_names.split(",") if n.strip()]
+    if scope == "multi" and not names:
+        return {"error": "请至少选择一个车系"}
+    display_name = "全量" if scope == "all" else ",".join(names)
+    series_id = None
+    if scope == "multi" and len(names) == 1:
+        s = db.query(CarSeries).filter(CarSeries.name == names[0]).first()
+        if s:
+            series_id = s.id
+    task = CrawlTask(
+        series_name=display_name, series_id=series_id,
+        source=",".join(source_list), scope=scope, task_type="prices",
+    )
+    db.add(task)
+    db.commit()
+    db.refresh(task)
+    asyncio.create_task(run_prices(task.id, SessionLocal, source_list))
+    return {"task_id": task.id, "message": f"已启动「{display_name}」报价采集"}
 
 
 @router.get("/crawl/status/{task_id}")
@@ -853,7 +886,6 @@ def crawl_status(task_id: int, db: Session = Depends(get_db)):
     }
 
 
-@router.get("/crawl/latest")
 def crawl_latest(db: Session = Depends(get_db)):
     """获取最新的采集任务状态（前端轮询用）"""
     task = db.query(CrawlTask).order_by(CrawlTask.id.desc()).first()
@@ -909,206 +941,6 @@ def crawl_history(db: Session = Depends(get_db)):
     return result
 
 
-def _build_city_quality(db: Session, task_id: int) -> list:
-    """城市采集质量：合并三平台采集量 + 失败次数，只返回有问题的城市"""
-    from sqlalchemy import func
-    from collections import defaultdict
-
-    # ---- 1. 三平台采集量（同 city_coverage）----
-    ah_rows = db.query(City.name, func.count().label("cnt")).join(
-        AhPrice, AhPrice.ah_city_id == City.ah_city_id
-    ).filter(AhPrice.task_id == task_id).group_by(City.name).all()
-    ah_cnt = {r.name: r.cnt for r in ah_rows}
-
-    dcd_rows = db.query(DcdPrice.city_name, func.count().label("cnt")).filter(
-        DcdPrice.task_id == task_id
-    ).group_by(DcdPrice.city_name).all()
-    dcd_cnt = {r.city_name: r.cnt for r in dcd_rows}
-
-    yc_rows = db.query(City.name, func.count().label("cnt")).join(
-        YcPrice, YcPrice.yc_city_id == City.yiche_city_id
-    ).filter(YcPrice.task_id == task_id).group_by(City.name).all()
-    yc_cnt = {r.name: r.cnt for r in yc_rows}
-
-    # ---- 2. 失败次数（prices 接口，从 api_call_log + request_params 解析城市）----
-    # api_call_log 里 request_params 是 JSON，含 cityId（AH）或 city_name/cityId 等
-    # 用 failure_analysis 的 by_city 结果更简单：重用 _build_failure_analysis 的城市维度
-    fail_logs = db.query(ApiCallLog).filter(
-        ApiCallLog.task_id == task_id,
-        ApiCallLog.success == False,
-        ApiCallLog.api_name == "prices",
-    ).all()
-    # 解析城市名（AH 用 cityId 反查，DCD/YC 用 city_name 字段）
-    all_cities_db = {c.ah_city_id: c.name for c in db.query(City).all()}
-    # platform→city→fail_count
-    fail_by_city: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    for log in fail_logs:
-        try:
-            params = json.loads(log.request_params or "{}")
-        except Exception:
-            params = {}
-        city_name = None
-        if log.platform == "autohome":
-            cid = params.get("cityId")
-            city_name = all_cities_db.get(int(cid)) if cid else None
-        elif log.platform == "dongchedi":
-            city_name = params.get("city_name") or params.get("cityName")
-        elif log.platform == "yiche":
-            # yc request_params 有 cityId，但 yiche_city_id→name 需要查
-            cid = params.get("cityId")
-            if cid:
-                matched = db.query(City.name).filter(City.yiche_city_id == int(cid)).first()
-                city_name = matched.name if matched else None
-        if city_name:
-            plat_key = {"autohome": "ah", "dongchedi": "dcd", "yiche": "yc"}.get(log.platform)
-            if plat_key:
-                fail_by_city[city_name][plat_key] += 1
-
-    # ---- 3. 合并，只保留有问题的城市 ----
-    all_cities = set(ah_cnt) | set(dcd_cnt) | set(yc_cnt) | set(fail_by_city)
-    result = []
-    for city in all_cities:
-        a, d, y = ah_cnt.get(city, 0), dcd_cnt.get(city, 0), yc_cnt.get(city, 0)
-        fa = fail_by_city[city].get("ah", 0)
-        fd = fail_by_city[city].get("dcd", 0)
-        fy = fail_by_city[city].get("yc", 0)
-
-        counts = [c for c in (a, d, y) if c > 0]
-        max_cnt = max(counts) if counts else 0
-        # 标记数据偏少（<70%）
-        low_ah = bool(max_cnt and a < max_cnt * 0.7)
-        low_dcd = bool(max_cnt and d < max_cnt * 0.7)
-        low_yc = bool(max_cnt and y < max_cnt * 0.7)
-
-        has_issue = any([low_ah, low_dcd, low_yc, fa > 0, fd > 0, fy > 0])
-        if not has_issue:
-            continue
-
-        min_ratio = round(min(counts) / max_cnt * 100, 0) if max_cnt and len(counts) >= 2 else 100
-        result.append({
-            "city": city,
-            "ah": a, "dcd": d, "yc": y,
-            "fa": fa, "fd": fd, "fy": fy,
-            "low_ah": low_ah, "low_dcd": low_dcd, "low_yc": low_yc,
-            "min_ratio": min_ratio,
-            "total_fail": fa + fd + fy,
-        })
-
-    # 先按有无失败排，再按 min_ratio 升序
-    result.sort(key=lambda x: (-x["total_fail"], x["min_ratio"]))
-    return result
-
-
-def _build_failure_analysis(db: Session, task_id: int) -> dict:
-    """从 api_call_log 聚合失败分析报告"""
-    failed_logs = db.query(ApiCallLog).filter(
-        ApiCallLog.task_id == task_id,
-        ApiCallLog.success == False,
-        ApiCallLog.api_name == "prices",
-    ).all()
-
-    if not failed_logs:
-        return {"total_failed": 0, "by_city": [], "by_series": [], "by_platform": []}
-
-    # 预加载城市和车系名称映射
-    all_cities = db.query(City).all()
-    ah_city_map = {c.ah_city_id: c.name for c in all_cities if c.ah_city_id}
-    yiche_city_map = {c.yiche_city_id: c.name for c in all_cities if c.yiche_city_id}
-    series_map = {s.id: s.name for s in db.query(CarSeries).all()}
-
-    # 解析 request_params 提取 cityId
-    from collections import defaultdict
-    city_stats = defaultdict(lambda: {"total": 0, "failed": 0, "platforms": set(), "errors": defaultdict(int)})
-    series_stats = defaultdict(lambda: {"total": 0, "failed": 0, "platforms": set()})
-    platform_stats = defaultdict(lambda: {"total": 0, "failed": 0, "errors": defaultdict(int)})
-
-    # 先统计全部 prices 请求的总量（成功+失败）
-    all_prices_logs = db.query(
-        ApiCallLog.platform,
-        ApiCallLog.series_id,
-        ApiCallLog.request_params,
-        ApiCallLog.success,
-        ApiCallLog.error_type,
-    ).filter(
-        ApiCallLog.task_id == task_id,
-        ApiCallLog.api_name == "prices",
-    ).all()
-
-    for log in all_prices_logs:
-        # 解析 city 标识（AH/YC 用 cityId，DCD 用 city 城市名）
-        city_name = None
-        if log.request_params:
-            try:
-                params = json.loads(log.request_params)
-                if "city" in params:
-                    # DCD: 直接存城市名
-                    city_name = params["city"]
-                elif "cityId" in params:
-                    city_id = int(params["cityId"])
-                    if log.platform == "autohome":
-                        city_name = ah_city_map.get(city_id)
-                    else:
-                        city_name = yiche_city_map.get(city_id)
-            except Exception:
-                pass
-        city_key = city_name or "未知"
-        series_name = series_map.get(log.series_id, f"ID:{log.series_id}")
-
-        city_stats[city_key]["total"] += 1
-        series_stats[series_name]["total"] += 1
-        platform_stats[log.platform]["total"] += 1
-
-        if not log.success:
-            city_stats[city_key]["failed"] += 1
-            city_stats[city_key]["platforms"].add(log.platform)
-            city_stats[city_key]["errors"][log.error_type or "unknown"] += 1
-            series_stats[series_name]["failed"] += 1
-            series_stats[series_name]["platforms"].add(log.platform)
-            platform_stats[log.platform]["failed"] += 1
-            platform_stats[log.platform]["errors"][log.error_type or "unknown"] += 1
-
-    # 按失败率排序，只返回有失败的
-    by_city = sorted([
-        {
-            "city": k,
-            "total": v["total"],
-            "failed": v["failed"],
-            "fail_rate": round(v["failed"] / v["total"] * 100, 1) if v["total"] else 0,
-            "platforms": sorted(v["platforms"]),
-            "errors": dict(v["errors"]),
-        }
-        for k, v in city_stats.items() if v["failed"] > 0
-    ], key=lambda x: x["failed"], reverse=True)
-
-    by_series = sorted([
-        {
-            "series": k,
-            "total": v["total"],
-            "failed": v["failed"],
-            "fail_rate": round(v["failed"] / v["total"] * 100, 1) if v["total"] else 0,
-            "platforms": sorted(v["platforms"]),
-        }
-        for k, v in series_stats.items() if v["failed"] > 0
-    ], key=lambda x: x["failed"], reverse=True)
-
-    by_platform = [
-        {
-            "platform": k,
-            "total": v["total"],
-            "failed": v["failed"],
-            "fail_rate": round(v["failed"] / v["total"] * 100, 1) if v["total"] else 0,
-            "errors": dict(v["errors"]),
-        }
-        for k, v in platform_stats.items() if v["failed"] > 0
-    ]
-
-    return {
-        "total_failed": len(failed_logs),
-        "by_city": by_city[:50],  # 前50个失败最多的城市
-        "by_series": by_series,
-        "by_platform": by_platform,
-    }
-
 
 @router.get("/crawl/detail/{task_id}")
 def crawl_detail(task_id: int, db: Session = Depends(get_db)):
@@ -1123,47 +955,56 @@ def crawl_detail(task_id: int, db: Session = Depends(get_db)):
         except Exception:
             pass
 
-    # 按平台汇总 API 调用（全量统计，不受 limit 限制）
-    all_logs = db.query(ApiCallLog).filter(ApiCallLog.task_id == task_id).all()
+    # 按平台汇总 API 调用（纯SQL聚合，不加载response_body到内存）
+    plat_rows = db.execute(text("""
+        SELECT platform,
+               COUNT(*) AS total,
+               SUM(success) AS success_count,
+               COUNT(*) - SUM(success) AS fail_count,
+               ROUND(AVG(duration_ms)) AS avg_ms
+        FROM api_call_log WHERE task_id = :tid
+        GROUP BY platform
+    """), {"tid": task_id}).fetchall()
     platform_summary = {}
-    error_types = {}
-    for log in all_logs:
-        p = log.platform
-        if p not in platform_summary:
-            platform_summary[p] = {"total": 0, "success": 0, "failed": 0, "avg_ms": 0, "total_ms": 0}
-        platform_summary[p]["total"] += 1
-        if log.success:
-            platform_summary[p]["success"] += 1
-        else:
-            platform_summary[p]["failed"] += 1
-        if log.duration_ms:
-            platform_summary[p]["total_ms"] += log.duration_ms
-        if not log.success and log.error_type:
-            error_types[log.error_type] = error_types.get(log.error_type, 0) + 1
-    for p, s in platform_summary.items():
-        s["avg_ms"] = round(s["total_ms"] / s["total"]) if s["total"] else 0
-        s["fail_rate"] = round(s["failed"] / s["total"] * 100, 1) if s["total"] else 0
-        del s["total_ms"]
+    for r in plat_rows:
+        total_val = int(r[1])
+        fail_val = int(r[3])
+        platform_summary[r[0]] = {
+            "total": total_val, "success": int(r[2]), "failed": fail_val,
+            "avg_ms": int(r[4] or 0),
+            "fail_rate": round(fail_val / total_val * 100, 1) if total_val else 0,
+        }
 
-    # API 调用日志（最近200条用于列表展示）
-    logs = db.query(ApiCallLog).filter(ApiCallLog.task_id == task_id)\
-        .order_by(ApiCallLog.created_at.desc()).limit(200).all()
-    api_logs = []
-    for log in logs:
-        api_logs.append({
-            "platform": log.platform,
-            "api_name": log.api_name,
-            "series_id": log.series_id,
-            "success": log.success,
-            "error_type": log.error_type,
-            "error_msg": log.error_msg,
-            "http_status": log.http_status,
-            "duration_ms": log.duration_ms,
-            "created_at": str(log.created_at) if log.created_at else None,
-        })
+    # 错误类型统计
+    err_rows = db.execute(text("""
+        SELECT error_type, COUNT(*) AS cnt
+        FROM api_call_log
+        WHERE task_id = :tid AND success = 0 AND error_type IS NOT NULL
+        GROUP BY error_type
+    """), {"tid": task_id}).fetchall()
+    error_types = {r[0]: int(r[1]) for r in err_rows}
 
-    # 城市采集质量：合并采集量 + 失败次数
-    city_quality = _build_city_quality(db, task_id)
+    # 按城市聚合失败率（仅prices接口，用于排查空数据城市）
+    city_rows = db.execute(text("""
+        SELECT city,
+               COUNT(*) AS total,
+               SUM(success) AS ok,
+               COUNT(*) - SUM(success) AS fail,
+               ROUND((COUNT(*) - SUM(success)) / COUNT(*) * 100, 1) AS fail_rate
+        FROM api_call_log
+        WHERE task_id = :tid AND api_name = 'prices' AND city IS NOT NULL AND city != ''
+        GROUP BY city
+        HAVING fail > 0
+        ORDER BY fail_rate DESC, fail DESC
+    """), {"tid": task_id}).fetchall()
+    city_failures = [
+        {"city": r[0], "total": r[1], "success": int(r[2]), "failed": int(r[3]), "fail_rate": float(r[4])}
+        for r in city_rows
+    ]
+
+    duration_sec = None
+    if task.created_at and task.finished_at:
+        duration_sec = int((task.finished_at - task.created_at).total_seconds())
 
     return {
         "id": task.id,
@@ -1178,216 +1019,144 @@ def crawl_detail(task_id: int, db: Session = Depends(get_db)):
         "progress": progress,
         "created_at": str(task.created_at) if task.created_at else None,
         "finished_at": str(task.finished_at) if task.finished_at else None,
+        "duration_sec": duration_sec,
         "platform_summary": platform_summary,
-        "city_quality": city_quality,
+        "city_failures": city_failures,
     }
 
 
-@router.get("/crawl/breakers")
-def crawl_breakers():
-    """查看各平台熔断器和限速器状态"""
-    breakers = {name: b.stats() for name, b in _breakers.items()}
-    limiters = {
-        name: {
-            "name": l.name,
-            "current_interval": round(l.current_interval, 2),
-            "base_interval": l.base_interval,
-            "max_interval": l.max_interval,
-        }
-        for name, l in _limiters.items()
-    }
-    return {"breakers": breakers, "limiters": limiters}
-
-
-@router.get("/crawl/anomaly")
-def crawl_anomaly(db: Session = Depends(get_db)):
-    """数据量异常检测：对比最近两次全量采集的每平台报价数，跌幅>30%标记为异常"""
-    tasks = db.query(CrawlTask).filter(
-        CrawlTask.scope == "all",
-        CrawlTask.status == "done",
-        CrawlTask.phase.in_(["all", "prices"]),
-    ).order_by(CrawlTask.id.desc()).limit(2).all()
-
-    if len(tasks) < 2:
-        return {"has_anomaly": False, "message": "历史数据不足，无法对比", "details": []}
-
-    latest, prev = tasks[0], tasks[1]
-
-    def get_source_counts(task_id):
-        rows = db.query(DealerPrice.source, func.count(DealerPrice.id)).filter(
-            DealerPrice.price_level == "dealer",
-        ).join(CrawlTask, CrawlTask.id == task_id).group_by(DealerPrice.source).all()
-        # 按 crawl_date 取当天数据
-        crawl_date = db.query(func.max(DealerPrice.crawl_date)).scalar()
-        if not crawl_date:
-            return {}
-        rows = db.query(DealerPrice.source, func.count(DealerPrice.id)).filter(
-            DealerPrice.price_level == "dealer",
-            DealerPrice.crawl_date == crawl_date,
-        ).group_by(DealerPrice.source).all()
-        return {source: cnt for source, cnt in rows}
-
-    latest_date = db.query(func.max(DealerPrice.crawl_date)).scalar()
-    prev_date = db.query(func.min(DealerPrice.crawl_date)).scalar()
-
-    # 取最近两天的数据对比
-    dates = db.query(DealerPrice.crawl_date).filter(
-        DealerPrice.price_level == "dealer"
-    ).distinct().order_by(DealerPrice.crawl_date.desc()).limit(2).all()
-    dates = [d[0] for d in dates]
-
-    if len(dates) < 2:
-        return {"has_anomaly": False, "message": "只有一天数据，无法对比", "details": []}
-
-    today_date, yesterday_date = dates[0], dates[1]
-
-    today_counts = dict(db.query(DealerPrice.source, func.count(DealerPrice.id)).filter(
-        DealerPrice.price_level == "dealer", DealerPrice.crawl_date == today_date,
-    ).group_by(DealerPrice.source).all())
-
-    yesterday_counts = dict(db.query(DealerPrice.source, func.count(DealerPrice.id)).filter(
-        DealerPrice.price_level == "dealer", DealerPrice.crawl_date == yesterday_date,
-    ).group_by(DealerPrice.source).all())
-
-    details = []
-    has_anomaly = False
-    for source in ["autohome", "dongchedi", "yiche"]:
-        today_cnt = today_counts.get(source, 0)
-        yest_cnt = yesterday_counts.get(source, 0)
-        if yest_cnt == 0:
-            drop_pct = 0
-        else:
-            drop_pct = round((yest_cnt - today_cnt) / yest_cnt * 100, 1)
-        is_anomaly = drop_pct > 30
-        if is_anomaly:
-            has_anomaly = True
-        details.append({
-            "source": source,
-            "today": today_cnt,
-            "yesterday": yest_cnt,
-            "drop_pct": drop_pct,
-            "is_anomaly": is_anomaly,
-        })
-
-    return {
-        "has_anomaly": has_anomaly,
-        "today_date": str(today_date),
-        "yesterday_date": str(yesterday_date),
-        "details": details,
-    }
-
-
-# ========== 报价查询（新表 dealer_price） ==========
-
-@router.get("/prices")
-def get_prices(
-    series_name: str = "",
+@router.get("/crawl/fail-logs/{task_id}")
+def crawl_fail_logs(
+    task_id: int,
     city: str = "",
-    province: str = "",
-    source: str = "",
-    crawl_date: str = "",
-    price_level: str = "",
-    dealer_search: str = "",
+    platform: str = "",
     page: int = 1,
-    size: int = 20,
+    size: int = 50,
     db: Session = Depends(get_db),
 ):
-    """查询报价数据（从 dealer_price + dealer + car_series + car_spec JOIN 查询）"""
-    q = db.query(DealerPrice, Dealer, CarSeries, CarSpec)\
-        .join(Dealer, DealerPrice.dealer_id == Dealer.id)\
-        .join(CarSeries, DealerPrice.series_id == CarSeries.id)\
-        .outerjoin(CarSpec, DealerPrice.spec_id == CarSpec.id)
-
-    if series_name:
-        q = q.filter(CarSeries.name.like(f"%{series_name}%"))
+    """任务失败请求明细"""
+    q = db.query(ApiCallLog).filter(ApiCallLog.task_id == task_id, ApiCallLog.success == False)
     if city:
-        q = q.filter(Dealer.city == city)
-    if province:
-        q = q.filter(Dealer.province == province)
-    if source:
-        q = q.filter(DealerPrice.source == source)
-    if crawl_date:
-        q = q.filter(DealerPrice.crawl_date == crawl_date)
-    if price_level:
-        q = q.filter(DealerPrice.price_level == price_level)
-    if dealer_search:
-        q = q.filter(Dealer.name.like(f"%{dealer_search}%"))
+        q = q.filter(ApiCallLog.city == city)
+    if platform:
+        q = q.filter(ApiCallLog.platform == platform)
 
     total = q.count()
-    rows = q.order_by(DealerPrice.crawl_date.desc(), DealerPrice.source, Dealer.name)\
-        .offset((page - 1) * size).limit(size).all()
+    rows = q.order_by(ApiCallLog.created_at.desc()).offset((page - 1) * size).limit(size).all()
+
+    # 查车系名称映射
+    series_ids = list(set(r.series_id for r in rows if r.series_id))
+    series_map = {}
+    if series_ids:
+        for s in db.query(CarSeries).filter(CarSeries.id.in_(series_ids)).all():
+            series_map[s.id] = s.name
 
     return {
         "total": total,
-        "page": page,
-        "size": size,
-        "data": [
+        "items": [
             {
-                "id": dp.id,
-                "crawl_date": str(dp.crawl_date),
-                "dealer_name": dealer.name,
-                "dealer_city": dealer.city,
-                "dealer_province": dealer.province,
-                "series_name": series.name,
-                "spec_name": spec.name if spec else None,
-                "dealer_price": dp.dealer_price,
-                "guide_price": dp.guide_price,
-                "discount": dp.discount,
-                "source": dp.source,
-                "price_level": dp.price_level,
+                "id": log.id,
+                "city": log.city or "",
+                "platform": log.platform,
+                "api_name": log.api_name,
+                "series_name": series_map.get(log.series_id, ""),
+                "error_type": log.error_type or "",
+                "error_msg": log.error_msg or "",
+                "http_status": log.http_status,
+                "duration_ms": log.duration_ms,
+                "attempt_num": log.attempt_num or 1,
+                "proxy_ip": log.proxy_ip or "",
+                "request_url": log.request_url_readable or log.request_url or "",
+                "created_at": str(log.created_at) if log.created_at else None,
             }
-            for dp, dealer, series, spec in rows
+            for log in rows
         ],
     }
+
+
+# ========== 近7天采集趋势 ==========
+
+@router.get("/crawl/monitor/trend")
+def crawl_trend(db: Session = Depends(get_db)):
+    """近7天每天各平台报价数"""
+    rows = db.execute(text("""
+        SELECT crawl_date,
+               SUM(CASE WHEN source='autohome' THEN 1 ELSE 0 END) AS ah_count,
+               SUM(CASE WHEN source='dongchedi' THEN 1 ELSE 0 END) AS dcd_count,
+               SUM(CASE WHEN source='yiche' THEN 1 ELSE 0 END) AS yc_count
+        FROM dealer_price
+        WHERE crawl_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+        GROUP BY crawl_date ORDER BY crawl_date
+    """)).fetchall()
+    return [
+        {"crawl_date": str(r[0]), "ah_count": r[1], "dcd_count": r[2], "yc_count": r[3]}
+        for r in rows
+    ]
 
 
 # ========== 统计 ==========
 
 @router.get("/stats/overview")
 def stats_overview(db: Session = Depends(get_db)):
-    """数据概览统计"""
-    dealer_filter = DealerPrice.price_level == "dealer"
-    total_records = db.query(func.count(DealerPrice.id)).filter(dealer_filter).scalar() or 0
-    total_series = db.query(func.count(distinct(DealerPrice.series_id))).filter(dealer_filter).scalar() or 0
-    total_dealers = db.query(func.count(distinct(DealerPrice.dealer_id))).filter(dealer_filter).scalar() or 0
+    """数据概览统计（合并为少量SQL）"""
+    # SQL1: dealer_price 聚合（1条SQL替代5次查询）
+    dp_row = db.execute(text("""
+        SELECT COUNT(*) AS total_records,
+               COUNT(DISTINCT series_id) AS total_series,
+               COUNT(DISTINCT dealer_id) AS total_dealers,
+               MAX(crawl_date) AS latest_date,
+               SUM(CASE WHEN source='autohome' THEN 1 ELSE 0 END) AS ah_count,
+               SUM(CASE WHEN source='dongchedi' THEN 1 ELSE 0 END) AS dcd_count,
+               SUM(CASE WHEN source='yiche' THEN 1 ELSE 0 END) AS yc_count,
+               SUM(CASE WHEN price_level='reference' THEN 1 ELSE 0 END) AS ref_count
+        FROM dealer_price WHERE price_level = 'dealer' OR price_level = 'reference'
+    """)).first()
+    # dealer级别的统计（排除reference行）
+    dp_dealer_row = db.execute(text("""
+        SELECT COUNT(*) AS total_records,
+               COUNT(DISTINCT series_id) AS total_series,
+               COUNT(DISTINCT dealer_id) AS total_dealers,
+               MAX(crawl_date) AS latest_date
+        FROM dealer_price WHERE price_level = 'dealer'
+    """)).first()
+    total_records = int(dp_dealer_row[0] or 0)
+    total_series = int(dp_dealer_row[1] or 0)
+    total_dealers_in_price = int(dp_dealer_row[2] or 0)
+    latest_date = dp_dealer_row[3]
+    source_map = {}
+    if dp_row[4]: source_map["autohome"] = int(dp_row[4])
+    if dp_row[5]: source_map["dongchedi"] = int(dp_row[5])
+    if dp_row[6]: source_map["yiche"] = int(dp_row[6])
+    ref_count = int(dp_row[7] or 0)
 
-    # 城市数 - 从 city 表统计
-    total_cities = db.query(func.count(City.id)).filter(City.is_active == True).scalar() or 0
-    latest_date = db.query(func.max(DealerPrice.crawl_date)).scalar()
-
-    # 按来源统计
-    source_stats = db.query(
-        DealerPrice.source, func.count(DealerPrice.id)
-    ).filter(dealer_filter).group_by(DealerPrice.source).all()
-    source_map = {s: c for s, c in source_stats}
-
-    ref_count = db.query(func.count(DealerPrice.id)).filter(DealerPrice.price_level == "reference").scalar() or 0
-
-    # 经销商统计
-    total_dealer_count = db.query(func.count(Dealer.id)).filter(Dealer.is_active == True).scalar() or 0
-    matched_count = db.query(func.count(Dealer.id)).filter(
-        Dealer.is_active == True, Dealer.match_status != "unmatched"
-    ).scalar() or 0
+    # SQL2: dealer表 + city表 + car_spec表（1条SQL替代6次查询）
+    misc_row = db.execute(text("""
+        SELECT
+            (SELECT COUNT(*) FROM dealer WHERE is_active = 1) AS total_dealer_count,
+            (SELECT COUNT(*) FROM dealer WHERE is_active = 1 AND match_status != 'unmatched') AS matched_count,
+            (SELECT COUNT(*) FROM dealer WHERE autohome_dealer_id IS NOT NULL
+                AND dongchedi_dealer_id IS NOT NULL AND yiche_dealer_id IS NOT NULL) AS three_plat,
+            (SELECT COUNT(*) FROM dealer) AS all_dealers,
+            (SELECT COUNT(*) FROM city WHERE is_active = 1) AS total_cities,
+            (SELECT COUNT(*) FROM car_spec) AS total_specs
+    """)).first()
+    total_dealer_count = int(misc_row[0] or 0)
+    matched_count = int(misc_row[1] or 0)
+    three_plat = int(misc_row[2] or 0)
+    all_dealers = int(misc_row[3] or 0)
+    total_cities = int(misc_row[4] or 0)
+    total_specs = int(misc_row[5] or 0)
     match_rate = round(matched_count / total_dealer_count * 100, 1) if total_dealer_count > 0 else 0
+    three_platform_match_rate = round(three_plat / all_dealers * 100, 1) if all_dealers else 0
 
-    # 车型数
-    total_specs = db.query(func.count(CarSpec.id)).scalar() or 0
-
-    # 覆盖城市数（最新日期有报价的城市）
+    # SQL3: 覆盖城市数（仅当有数据时）
     covered_city_count = 0
     if latest_date:
-        covered_city_count = db.query(func.count(distinct(Dealer.city))) \
-            .join(DealerPrice, DealerPrice.dealer_id == Dealer.id) \
-            .filter(DealerPrice.crawl_date == latest_date).scalar() or 0
-
-    # 三平台匹配率
-    all_dealers = db.query(func.count(Dealer.id)).scalar() or 0
-    three_plat = db.query(func.count(Dealer.id)).filter(
-        Dealer.autohome_dealer_id.isnot(None),
-        Dealer.dongchedi_dealer_id.isnot(None),
-        Dealer.yiche_dealer_id.isnot(None),
-    ).scalar() or 0
-    three_platform_match_rate = round(three_plat / all_dealers * 100, 1) if all_dealers else 0
+        covered_city_count = db.execute(text("""
+            SELECT COUNT(DISTINCT d.city)
+            FROM dealer_price dp JOIN dealer d ON dp.dealer_id = d.id
+            WHERE dp.crawl_date = :dt
+        """), {"dt": str(latest_date)}).scalar() or 0
 
     return {
         "total_records": total_records,
@@ -1395,7 +1164,7 @@ def stats_overview(db: Session = Depends(get_db)):
         "total_dealers": total_dealer_count,
         "total_specs": total_specs,
         "total_cities": total_cities,
-        "covered_city_count": covered_city_count,
+        "covered_city_count": int(covered_city_count),
         "matched_dealers": matched_count,
         "match_rate": match_rate,
         "three_platform_match_rate": three_platform_match_rate,
@@ -1428,17 +1197,14 @@ def origin_stats(task_id: int = None, db: Session = Depends(get_db)):
         "autohome": {
             "spec": _count(AhCarSpec, AhCarSpec.is_active == True),
             "dealer": _count(AhDealer),
-            "price": _count(AhPrice),
         },
         "dongchedi": {
             "spec": _count(DcdCarSpec, DcdCarSpec.is_active == True),
             "dealer": _count(DcdDealer),
-            "price": _count(DcdPrice),
         },
         "yiche": {
             "spec": _count(YcCarSpec, YcCarSpec.is_active == True),
             "dealer": _count(YcDealer),
-            "price": _count(YcPrice),
         },
     }
     # API 调用日志统计
@@ -1499,16 +1265,8 @@ def origin_detail(
                  "city": r.city, "province": r.province, "dealer_type": r.dealer_type}
                 for r in rows
             ]}
-        else:  # price
-            total = _apply_task_filter(db.query(func.count(AhPrice.id)), AhPrice).scalar() or 0
-            q = _apply_task_filter(db.query(AhPrice), AhPrice)
-            rows = q.order_by(AhPrice.id.desc()).offset(offset).limit(size).all()
-            return {"task_id": task_id, "total": total, "data": [
-                {"id": r.id, "task_id": r.task_id, "crawl_date": str(r.crawl_date), "ah_spec_id": r.ah_spec_id,
-                 "ah_dealer_id": r.ah_dealer_id, "dealer_price": r.dealer_price,
-                 "guide_price": r.guide_price}
-                for r in rows
-            ]}
+        else:  # price（已删除）
+            return {"task_id": task_id, "total": 0, "data": []}
 
     elif platform == "dongchedi":
         if tab == "spec":
@@ -1530,16 +1288,8 @@ def origin_detail(
                  "city": r.city, "province": r.province, "dealer_type": r.dealer_type}
                 for r in rows
             ]}
-        else:
-            total = _apply_task_filter(db.query(func.count(DcdPrice.id)), DcdPrice).scalar() or 0
-            q = _apply_task_filter(db.query(DcdPrice), DcdPrice)
-            rows = q.order_by(DcdPrice.id.desc()).offset(offset).limit(size).all()
-            return {"task_id": task_id, "total": total, "data": [
-                {"id": r.id, "task_id": r.task_id, "crawl_date": str(r.crawl_date), "dcd_car_id": r.dcd_car_id,
-                 "dcd_dealer_id": r.dcd_dealer_id, "city_name": r.city_name,
-                 "price": r.price, "discount": r.discount}
-                for r in rows
-            ]}
+        else:  # price（已删除）
+            return {"task_id": task_id, "total": 0, "data": []}
 
     else:  # yiche
         if tab == "spec":
@@ -1561,15 +1311,8 @@ def origin_detail(
                  "city": r.city, "province": r.province, "dealer_type": r.dealer_type}
                 for r in rows
             ]}
-        else:
-            total = _apply_task_filter(db.query(func.count(YcPrice.id)), YcPrice).scalar() or 0
-            q = _apply_task_filter(db.query(YcPrice), YcPrice)
-            rows = q.order_by(YcPrice.id.desc()).offset(offset).limit(size).all()
-            return {"task_id": task_id, "total": total, "data": [
-                {"id": r.id, "task_id": r.task_id, "crawl_date": str(r.crawl_date), "yc_car_id": r.yc_car_id,
-                 "yc_dealer_id": r.yc_dealer_id, "yc_city_id": r.yc_city_id, "price": r.price}
-                for r in rows
-            ]}
+        else:  # price（已删除）
+            return {"task_id": task_id, "total": 0, "data": []}
 
 
 @router.get("/stats/province")
@@ -1774,462 +1517,162 @@ def schedule_update(hour: int, minute: int = 0):
     return update_schedule_time(hour, minute)
 
 
-# ========== 风险分析 ==========
-
-@router.get("/stats/risk-analysis")
-def risk_analysis(db: Session = Depends(get_db)):
-    """综合风险分析：返回5类风险指标"""
-    from datetime import date, datetime, timedelta, timezone
-    _CN_TZ = timezone(timedelta(hours=8))
-    today = datetime.now(_CN_TZ).date()
-    yesterday = today - timedelta(days=1)
-    risks = []
-
-    # 1. 价格异常波动（同车系同经销商日环比>5%）
-    price_anomalies = []
-    try:
-        sql = text("""
-            SELECT t.series_name, t.dealer_name, t.today_price, t.yest_price,
-                   ROUND((t.today_price - t.yest_price) / t.yest_price * 100, 1) as change_pct
-            FROM (
-                SELECT cs.name as series_name, d.name as dealer_name,
-                       dp1.dealer_price as today_price, dp2.dealer_price as yest_price
-                FROM dealer_price dp1
-                JOIN dealer_price dp2 ON dp1.dealer_id = dp2.dealer_id
-                    AND dp1.series_id = dp2.series_id AND dp1.source = dp2.source
-                    AND COALESCE(dp1.spec_id,0) = COALESCE(dp2.spec_id,0)
-                JOIN dealer d ON dp1.dealer_id = d.id
-                JOIN car_series cs ON dp1.series_id = cs.id
-                WHERE dp1.crawl_date = :today AND dp2.crawl_date = :yesterday
-                    AND dp1.price_level = 'dealer' AND dp2.price_level = 'dealer'
-                    AND dp1.dealer_price > 0 AND dp2.dealer_price > 0
-            ) t
-            WHERE ABS(t.today_price - t.yest_price) / t.yest_price > 0.05
-            ORDER BY ABS(t.today_price - t.yest_price) / t.yest_price DESC
-            LIMIT 20
-        """)
-        rows = db.execute(sql, {"today": today, "yesterday": yesterday}).fetchall()
-        for r in rows:
-            price_anomalies.append({
-                "series": r[0], "dealer": r[1],
-                "today": r[2], "yesterday": r[3], "change_pct": r[4],
-            })
-    except Exception:
-        pass
-    risks.append({
-        "type": "price_anomaly",
-        "title": "价格异常波动",
-        "desc": "同经销商同车系日环比变化>5%",
-        "level": "high" if len(price_anomalies) > 5 else ("medium" if price_anomalies else "low"),
-        "count": len(price_anomalies),
-        "items": price_anomalies[:10],
-    })
-
-    # 2. 跨平台价差过大（同城市同车系不同平台均价差>10%）
-    platform_gaps = []
-    try:
-        sql = text("""
-            SELECT cs.name, d.city, dp.source,
-                   ROUND(AVG(dp.dealer_price), 2) as avg_price,
-                   COUNT(*) as cnt
-            FROM dealer_price dp
-            JOIN dealer d ON dp.dealer_id = d.id
-            JOIN car_series cs ON dp.series_id = cs.id
-            WHERE dp.crawl_date = (SELECT MAX(crawl_date) FROM dealer_price)
-                AND dp.price_level = 'dealer' AND dp.dealer_price > 0
-            GROUP BY cs.name, d.city, dp.source
-            HAVING cnt >= 2
-            ORDER BY cs.name, d.city
-        """)
-        rows = db.execute(sql).fetchall()
-        # 分组计算同车系同城市跨平台价差
-        group = {}
-        for r in rows:
-            key = (r[0], r[1])  # series, city
-            group.setdefault(key, []).append({"source": r[2], "avg_price": float(r[3]), "count": r[4]})
-        for (series, city), platforms in group.items():
-            if len(platforms) < 2:
-                continue
-            prices = [p["avg_price"] for p in platforms]
-            max_p, min_p = max(prices), min(prices)
-            if min_p > 0 and (max_p - min_p) / min_p > 0.10:
-                platform_gaps.append({
-                    "series": series, "city": city,
-                    "gap_pct": round((max_p - min_p) / min_p * 100, 1),
-                    "platforms": platforms,
-                })
-        platform_gaps.sort(key=lambda x: x["gap_pct"], reverse=True)
-    except Exception:
-        pass
-    risks.append({
-        "type": "platform_gap",
-        "title": "跨平台价差异常",
-        "desc": "同城市同车系不同平台均价差>10%",
-        "level": "high" if len(platform_gaps) > 10 else ("medium" if platform_gaps else "low"),
-        "count": len(platform_gaps),
-        "items": platform_gaps[:10],
-    })
-
-    # 3. 数据覆盖缺口（各车系×平台的城市覆盖率）
-    coverage_gaps = []
-    try:
-        total_cities = db.query(func.count(City.id)).filter(City.is_active == True).scalar() or 1
-        sql = text("""
-            SELECT cs.name, dp.source,
-                   COUNT(DISTINCT d.city) as covered_cities
-            FROM dealer_price dp
-            JOIN dealer d ON dp.dealer_id = d.id
-            JOIN car_series cs ON dp.series_id = cs.id
-            WHERE dp.crawl_date = (SELECT MAX(crawl_date) FROM dealer_price)
-                AND dp.price_level = 'dealer'
-            GROUP BY cs.name, dp.source
-        """)
-        rows = db.execute(sql).fetchall()
-        for r in rows:
-            coverage = round(r[2] / total_cities * 100, 1)
-            if coverage < 50:
-                coverage_gaps.append({
-                    "series": r[0], "source": r[1],
-                    "covered_cities": r[2], "total_cities": total_cities,
-                    "coverage_pct": coverage,
-                })
-        coverage_gaps.sort(key=lambda x: x["coverage_pct"])
-    except Exception:
-        pass
-    risks.append({
-        "type": "coverage_gap",
-        "title": "数据覆盖不足",
-        "desc": "车系×平台城市覆盖率<50%",
-        "level": "high" if len(coverage_gaps) > 10 else ("medium" if coverage_gaps else "low"),
-        "count": len(coverage_gaps),
-        "items": coverage_gaps[:10],
-    })
-
-    # 4. 优惠幅度异常（优惠金额>指导价15%）
-    discount_anomalies = []
-    try:
-        sql = text("""
-            SELECT cs.name, d.name as dealer_name, d.city,
-                   dp.dealer_price, dp.guide_price, dp.discount,
-                   ROUND(dp.discount / dp.guide_price * 100, 1) as disc_pct,
-                   dp.source
-            FROM dealer_price dp
-            JOIN dealer d ON dp.dealer_id = d.id
-            JOIN car_series cs ON dp.series_id = cs.id
-            WHERE dp.crawl_date = (SELECT MAX(crawl_date) FROM dealer_price)
-                AND dp.price_level = 'dealer'
-                AND dp.discount IS NOT NULL AND dp.guide_price IS NOT NULL
-                AND dp.guide_price > 0 AND dp.discount > 0
-                AND dp.discount / dp.guide_price > 0.15
-            ORDER BY dp.discount / dp.guide_price DESC
-            LIMIT 20
-        """)
-        rows = db.execute(sql).fetchall()
-        for r in rows:
-            discount_anomalies.append({
-                "series": r[0], "dealer": r[1], "city": r[2],
-                "dealer_price": r[3], "guide_price": r[4],
-                "discount": r[5], "disc_pct": r[6], "source": r[7],
-            })
-    except Exception:
-        pass
-    risks.append({
-        "type": "discount_anomaly",
-        "title": "优惠幅度异常",
-        "desc": "优惠金额超过指导价15%",
-        "level": "high" if len(discount_anomalies) > 10 else ("medium" if discount_anomalies else "low"),
-        "count": len(discount_anomalies),
-        "items": discount_anomalies[:10],
-    })
-
-    # 5. 经销商匹配率
-    total_dealer_count = db.query(func.count(Dealer.id)).filter(Dealer.is_active == True).scalar() or 0
-    matched_count = db.query(func.count(Dealer.id)).filter(
-        Dealer.is_active == True, Dealer.match_status != "unmatched"
-    ).scalar() or 0
-    match_rate = round(matched_count / total_dealer_count * 100, 1) if total_dealer_count > 0 else 0
-    # 按城市的匹配统计
-    unmatched_by_city = []
-    try:
-        rows = db.query(
-            Dealer.city, func.count(Dealer.id)
-        ).filter(Dealer.is_active == True, Dealer.match_status == "unmatched")\
-         .group_by(Dealer.city).order_by(func.count(Dealer.id).desc()).limit(10).all()
-        unmatched_by_city = [{"city": r[0], "count": r[1]} for r in rows]
-    except Exception:
-        pass
-    risks.append({
-        "type": "match_rate",
-        "title": "经销商匹配率",
-        "desc": f"跨平台匹配率: {match_rate}%",
-        "level": "high" if match_rate < 30 else ("medium" if match_rate < 60 else "low"),
-        "count": total_dealer_count - matched_count,
-        "items": unmatched_by_city,
-        "extra": {"total": total_dealer_count, "matched": matched_count, "rate": match_rate},
-    })
-
-    # 汇总
-    high_count = sum(1 for r in risks if r["level"] == "high")
-    medium_count = sum(1 for r in risks if r["level"] == "medium")
-    return {
-        "summary": {
-            "high": high_count,
-            "medium": medium_count,
-            "low": 5 - high_count - medium_count,
-            "overall_level": "high" if high_count > 0 else ("medium" if medium_count > 0 else "low"),
-        },
-        "risks": risks,
-    }
-
-
-# ========== 采集监控 ==========
-
-@router.get("/crawl/monitor/summary")
-def crawl_monitor_summary(task_id: int = None, db: Session = Depends(get_db)):
-    """最近一次（或指定）任务的监控指标"""
-    if not task_id:
-        task = db.query(CrawlTask).filter(CrawlTask.status == "done", CrawlTask.task_type == "full") \
-            .order_by(CrawlTask.id.desc()).first()
-        if not task:
-            return {"error": "无已完成任务"}
-        task_id = task.id
-    else:
-        task = db.query(CrawlTask).filter(CrawlTask.id == task_id).first()
-
-    # 各平台报价数
-    platform_counts = {}
-    for model, pname in [(AhPrice, "autohome"), (DcdPrice, "dongchedi"), (YcPrice, "yiche")]:
-        platform_counts[pname] = db.query(func.count(model.id)).filter(model.task_id == task_id).scalar() or 0
-    total_prices = sum(platform_counts.values())
-
-    # 耗时
-    duration_sec = None
-    if task and task.finished_at and task.created_at:
-        duration_sec = int((task.finished_at - task.created_at).total_seconds())
-
-    # 各平台成功率（从 api_call_log，只统计首次尝试）
-    platform_stats = {}
-    for pname in ["autohome", "dongchedi", "yiche"]:
-        total_req = db.query(func.count(ApiCallLog.id)) \
-            .filter(ApiCallLog.task_id == task_id, ApiCallLog.platform == pname, ApiCallLog.attempt_num == 1).scalar() or 0
-        failed_req = db.query(func.count(ApiCallLog.id)) \
-            .filter(ApiCallLog.task_id == task_id, ApiCallLog.platform == pname,
-                    ApiCallLog.attempt_num == 1, ApiCallLog.success == False).scalar() or 0
-        platform_stats[pname] = {"total": total_req, "failed": failed_req, "success": total_req - failed_req}
-    total_requests = sum(s["total"] for s in platform_stats.values())
-    total_failed = sum(s["failed"] for s in platform_stats.values())
-    success_rate = round((1 - total_failed / total_requests) * 100, 2) if total_requests > 0 else 100
-
-    # 经销商数
-    dealer_count = 0
-    for model in [AhDealer, DcdDealer, YcDealer]:
-        dealer_count += db.query(func.count(model.id)).filter(model.task_id == task_id).scalar() or 0
-
-    # 较上次变化
-    prev_task = db.query(CrawlTask).filter(
-        CrawlTask.status == "done", CrawlTask.task_type == "full", CrawlTask.id < task_id
-    ).order_by(CrawlTask.id.desc()).first()
-    prev_total = 0
-    if prev_task:
-        for model in [AhPrice, DcdPrice, YcPrice]:
-            prev_total += db.query(func.count(model.id)).filter(model.task_id == prev_task.id).scalar() or 0
-
-    return {
-        "task_id": task_id,
-        "total_prices": total_prices,
-        "price_delta": total_prices - prev_total if prev_task else None,
-        "duration_sec": duration_sec,
-        "success_rate": success_rate,
-        "dealer_count": dealer_count,
-        "platform_stats": platform_stats,
-        "platform_counts": platform_counts,
-    }
-
-
-@router.get("/crawl/monitor/city-failures")
-def crawl_city_failures(task_id: int, db: Session = Depends(get_db)):
-    """按城市聚合失败详情"""
-    rows = db.query(
-        ApiCallLog.city,
-        ApiCallLog.platform,
-        func.count(ApiCallLog.id).label("total"),
-        func.sum(case((ApiCallLog.success == False, 1), else_=0)).label("failed"),
-    ).filter(
-        ApiCallLog.task_id == task_id,
-        ApiCallLog.city.isnot(None),
-        ApiCallLog.attempt_num == 1,
-    ).group_by(ApiCallLog.city, ApiCallLog.platform).all()
-
-    error_rows = db.query(
-        ApiCallLog.city, ApiCallLog.platform, ApiCallLog.error_type,
-        func.count(ApiCallLog.id).label("cnt"),
-    ).filter(
-        ApiCallLog.task_id == task_id, ApiCallLog.city.isnot(None), ApiCallLog.success == False,
-    ).group_by(ApiCallLog.city, ApiCallLog.platform, ApiCallLog.error_type).all()
-
-    city_map = {}
-    for r in rows:
-        if r.city not in city_map:
-            city_map[r.city] = {"city": r.city, "platforms": {}, "total_failed": 0, "total_requests": 0}
-        city_map[r.city]["platforms"][r.platform] = {"total": r.total, "failed": r.failed}
-        city_map[r.city]["total_failed"] += r.failed
-        city_map[r.city]["total_requests"] += r.total
-
-    for r in error_rows:
-        if r.city in city_map:
-            plat = city_map[r.city]["platforms"].get(r.platform, {})
-            errors = plat.setdefault("errors", {})
-            errors[r.error_type] = r.cnt
-
-    failed_cities = [v for v in city_map.values() if v["total_failed"] > 0]
-    failed_cities.sort(key=lambda x: x["total_failed"], reverse=True)
-    total_all = sum(v["total_requests"] for v in city_map.values())
-    failed_all = sum(v["total_failed"] for v in city_map.values())
-
-    return {
-        "total_cities": len(city_map),
-        "failed_cities_count": len(failed_cities),
-        "total_requests": total_all,
-        "total_failed": failed_all,
-        "success_rate": round((1 - failed_all / total_all) * 100, 2) if total_all else 100,
-        "cities": failed_cities,
-    }
-
-
-@router.get("/crawl/monitor/request-log")
-def crawl_request_log(
-    task_id: int, city: str = "", platform: str = "",
-    status: str = "fail", page: int = 1, size: int = 20,
-    db: Session = Depends(get_db),
-):
-    """请求级日志（含重试链）"""
-    q = db.query(ApiCallLog).filter(ApiCallLog.task_id == task_id)
-    if city:
-        q = q.filter(ApiCallLog.city == city)
-    if platform:
-        q = q.filter(ApiCallLog.platform == platform)
-    if status == "fail":
-        q = q.filter(ApiCallLog.success == False)
-    q = q.filter(ApiCallLog.attempt_num == 1)
-    total = q.count()
-    main_logs = q.order_by(ApiCallLog.id.desc()).offset((page - 1) * size).limit(size).all()
-
-    result = []
-    for log in main_logs:
-        retries = []
-        if log.id:
-            retry_rows = db.query(ApiCallLog).filter(
-                ApiCallLog.parent_log_id == log.id
-            ).order_by(ApiCallLog.attempt_num).all()
-            retries = [{"attempt_num": r.attempt_num, "proxy_ip": r.proxy_ip,
-                        "error_type": r.error_type, "http_status": r.http_status,
-                        "success": r.success, "duration_ms": r.duration_ms} for r in retry_rows]
-
-        result.append({
-            "id": log.id, "platform": log.platform, "city": log.city,
-            "api_name": log.api_name,
-            "request_url_readable": log.request_url_readable,
-            "request_params": log.request_params,
-            "http_status": log.http_status, "success": log.success,
-            "error_type": log.error_type, "error_msg": log.error_msg,
-            "duration_ms": log.duration_ms, "proxy_ip": log.proxy_ip,
-            "response_body": (log.response_body or "")[:500],
-            "created_at": str(log.created_at) if log.created_at else None,
-            "retry_chain": [
-                {"attempt_num": 1, "proxy_ip": log.proxy_ip, "error_type": log.error_type,
-                 "http_status": log.http_status, "success": log.success, "duration_ms": log.duration_ms}
-            ] + retries,
-        })
-    return {"total": total, "page": page, "size": size, "items": result}
-
-
-@router.get("/crawl/monitor/trend")
-def crawl_monitor_trend(db: Session = Depends(get_db)):
-    """近10次full任务各平台报价量"""
-    tasks = db.query(CrawlTask).filter(
-        CrawlTask.status == "done", CrawlTask.task_type == "full"
-    ).order_by(CrawlTask.id.desc()).limit(10).all()
-
-    result = []
-    for t in reversed(tasks):
-        item = {"task_id": t.id, "crawl_date": str(t.created_at.date()) if t.created_at else ""}
-        for model, pname in [(AhPrice, "ah_count"), (DcdPrice, "dcd_count"), (YcPrice, "yc_count")]:
-            item[pname] = db.query(func.count(model.id)).filter(model.task_id == t.id).scalar() or 0
-        result.append(item)
-    return result
+@router.get("/proxy/status")
+def proxy_status():
+    """获取代理池当前状态"""
+    from app.scrapers.base import get_proxy_status
+    return get_proxy_status()
 
 
 # ========== 原始数据 ==========
+
+@router.get("/raw/tasks")
+def raw_task_list(db: Session = Depends(get_db)):
+    """返回有原始数据的任务列表，供下拉筛选（批量统计替代逐任务COUNT）"""
+    tasks = db.query(CrawlTask).filter(
+        CrawlTask.status == "done", CrawlTask.task_type.in_(["full", "specs", "dealers", "prices"])
+    ).order_by(CrawlTask.id.desc()).limit(20).all()
+    if not tasks:
+        return []
+
+    task_ids = [t.id for t in tasks]
+    tid_list = ",".join(str(tid) for tid in task_ids)
+
+    # 一条SQL统计所有任务的三平台spec+dealer总数
+    count_rows = db.execute(text(f"""
+        SELECT task_id, SUM(cnt) AS total FROM (
+            SELECT task_id, COUNT(*) AS cnt FROM origin_ah_spec WHERE task_id IN ({tid_list}) GROUP BY task_id
+            UNION ALL
+            SELECT task_id, COUNT(*) FROM origin_ah_dealer WHERE task_id IN ({tid_list}) GROUP BY task_id
+            UNION ALL
+            SELECT task_id, COUNT(*) FROM origin_dcd_spec WHERE task_id IN ({tid_list}) GROUP BY task_id
+            UNION ALL
+            SELECT task_id, COUNT(*) FROM origin_dcd_dealer WHERE task_id IN ({tid_list}) GROUP BY task_id
+            UNION ALL
+            SELECT task_id, COUNT(*) FROM origin_yc_spec WHERE task_id IN ({tid_list}) GROUP BY task_id
+            UNION ALL
+            SELECT task_id, COUNT(*) FROM origin_yc_dealer WHERE task_id IN ({tid_list}) GROUP BY task_id
+        ) t GROUP BY task_id
+    """)).fetchall()
+    count_map = {int(r[0]): int(r[1]) for r in count_rows}
+
+    result = []
+    for t in tasks:
+        count = count_map.get(t.id, 0)
+        result.append({
+            "task_id": t.id,
+            "label": f"#{t.id} {str(t.created_at)[:16]}" + (f" ({count}条)" if count else " (无数据)"),
+            "created_at": str(t.created_at)[:16] if t.created_at else None,
+            "count": count,
+        })
+    return result
+
 
 @router.get("/raw/summary")
 def raw_summary(task_id: int = None, db: Session = Depends(get_db)):
     """原始数据9格汇总（3平台x3类型）"""
     if not task_id:
-        task = db.query(CrawlTask).filter(CrawlTask.status == "done", CrawlTask.task_type == "full") \
+        task = db.query(CrawlTask).filter(CrawlTask.status == "done", CrawlTask.task_type.in_(["full", "specs", "dealers", "prices"])) \
             .order_by(CrawlTask.id.desc()).first()
         task_id = task.id if task else None
     if not task_id:
         return {"platforms": {}}
 
     prev_task = db.query(CrawlTask).filter(
-        CrawlTask.status == "done", CrawlTask.task_type == "full", CrawlTask.id < task_id
+        CrawlTask.status == "done", CrawlTask.task_type.in_(["full", "specs", "dealers", "prices"]), CrawlTask.id < task_id
     ).order_by(CrawlTask.id.desc()).first()
 
     recent_tasks = db.query(CrawlTask).filter(
-        CrawlTask.status == "done", CrawlTask.task_type == "full"
+        CrawlTask.status == "done", CrawlTask.task_type.in_(["full", "specs", "dealers", "prices"])
     ).order_by(CrawlTask.id.desc()).limit(5).all()
+    recent_ids = [rt.id for rt in reversed(recent_tasks)]
 
-    PLATFORM_MAP = {
-        "autohome": {"spec": AhCarSpec, "dealer": AhDealer, "price": AhPrice},
-        "dongchedi": {"spec": DcdCarSpec, "dealer": DcdDealer, "price": DcdPrice},
-        "yiche": {"spec": YcCarSpec, "dealer": YcDealer, "price": YcPrice},
-    }
+    # 单条SQL批量统计所有9个origin表的count（当前+上一次+趋势任务）
+    all_task_ids = [task_id]
+    if prev_task:
+        all_task_ids.append(prev_task.id)
+    all_task_ids.extend([rid for rid in recent_ids if rid not in all_task_ids])
+    tid_list = ",".join(str(t) for t in all_task_ids)
 
-    # 各平台价格字段映射
-    PRICE_FIELD_MAP = {
-        "autohome": ("dealer_price", "guide_price"),
-        "dongchedi": ("price", None),
-        "yiche": ("price", None),
+    # 批量count: 6个表 × N个task_id，一次性查完
+    count_sql = f"""
+        SELECT 'ah_spec' AS tbl, task_id, COUNT(*) AS cnt, COUNT(DISTINCT series_id) AS dim1, 0 AS dim2
+        FROM origin_ah_spec WHERE task_id IN ({tid_list}) GROUP BY task_id
+        UNION ALL
+        SELECT 'ah_dealer', task_id, COUNT(*), COUNT(DISTINCT city), 0
+        FROM origin_ah_dealer WHERE task_id IN ({tid_list}) GROUP BY task_id
+        UNION ALL
+        SELECT 'dcd_spec', task_id, COUNT(*), COUNT(DISTINCT series_id), 0
+        FROM origin_dcd_spec WHERE task_id IN ({tid_list}) GROUP BY task_id
+        UNION ALL
+        SELECT 'dcd_dealer', task_id, COUNT(*), COUNT(DISTINCT city), 0
+        FROM origin_dcd_dealer WHERE task_id IN ({tid_list}) GROUP BY task_id
+        UNION ALL
+        SELECT 'yc_spec', task_id, COUNT(*), COUNT(DISTINCT series_id), 0
+        FROM origin_yc_spec WHERE task_id IN ({tid_list}) GROUP BY task_id
+        UNION ALL
+        SELECT 'yc_dealer', task_id, COUNT(*), COUNT(DISTINCT city), 0
+        FROM origin_yc_dealer WHERE task_id IN ({tid_list}) GROUP BY task_id
+    """
+    count_rows = db.execute(text(count_sql)).fetchall()
+    # {(tbl, task_id): (count, dim1, dim2)}
+    count_map = {}
+    for r in count_rows:
+        count_map[(r[0], int(r[1]))] = (int(r[2]), int(r[3]), int(r[4]))
+
+    # matched_count（9次子查询合并为3条）
+    matched_counts = {}
+    for pname, configs in [
+        ("autohome", [
+            ("spec", "origin_ah_spec", "ah_spec_id", "car_spec", "autohome_spec_id"),
+            ("dealer", "origin_ah_dealer", "ah_dealer_id", "dealer", "autohome_dealer_id"),
+        ]),
+        ("dongchedi", [
+            ("spec", "origin_dcd_spec", "dcd_car_id", "car_spec", "dongchedi_car_id"),
+            ("dealer", "origin_dcd_dealer", "dcd_dealer_id", "dealer", "dongchedi_dealer_id"),
+        ]),
+        ("yiche", [
+            ("spec", "origin_yc_spec", "yc_car_id", "car_spec", "yiche_car_id"),
+            ("dealer", "origin_yc_dealer", "yc_dealer_id", "dealer", "yiche_dealer_id"),
+        ]),
+    ]:
+        for dtype, origin_tbl, origin_col, unified_tbl, unified_col in configs:
+            sql = f"""
+                SELECT COUNT(*) FROM {unified_tbl}
+                WHERE {unified_col} IN (
+                    SELECT {origin_col} FROM {origin_tbl} WHERE task_id = :tid
+                )
+            """
+            mc = db.execute(text(sql), {"tid": task_id}).scalar() or 0
+            matched_counts[(pname, dtype)] = mc
+
+    TBL_KEY = {
+        "autohome": {"spec": "ah_spec", "dealer": "ah_dealer"},
+        "dongchedi": {"spec": "dcd_spec", "dealer": "dcd_dealer"},
+        "yiche": {"spec": "yc_spec", "dealer": "yc_dealer"},
     }
 
     result = {}
-    for pname, models in PLATFORM_MAP.items():
+    for pname in ["autohome", "dongchedi", "yiche"]:
         pdata = {}
-        for dtype, model in models.items():
-            count = db.query(func.count(model.id)).filter(model.task_id == task_id).scalar() or 0
-            matched_count = _count_matched(db, pname, dtype, task_id)
+        for dtype in ["spec", "dealer"]:
+            tbl_key = TBL_KEY[pname][dtype]
+            count, dim1, dim2 = count_map.get((tbl_key, task_id), (0, 0, 0))
+            prev_count = count_map.get((tbl_key, prev_task.id), (0, 0, 0))[0] if prev_task else 0
+            trend = [count_map.get((tbl_key, tid), (0, 0, 0))[0] for tid in recent_ids]
+
             extra = {}
-            if dtype == "dealer" and hasattr(model, "city"):
-                extra["city_count"] = db.query(func.count(distinct(model.city))) \
-                    .filter(model.task_id == task_id).scalar() or 0
+            if dtype == "dealer":
+                extra["city_count"] = dim1
             if dtype == "spec":
-                extra["series_count"] = db.query(func.count(distinct(model.series_id))) \
-                    .filter(model.task_id == task_id).scalar() or 0
-            if dtype == "price":
-                price_field_name, guide_field_name = PRICE_FIELD_MAP[pname]
-                price_col = getattr(model, price_field_name)
-                guide_col = getattr(model, guide_field_name) if guide_field_name and hasattr(model, guide_field_name) else None
-                stats = db.query(func.avg(price_col), func.min(price_col)) \
-                    .filter(model.task_id == task_id, price_col > 0).first()
-                if stats and stats[0]:
-                    extra["avg_price"] = round(float(stats[0]), 2)
-                    extra["min_price"] = round(float(stats[1]), 2)
-                if guide_col is not None:
-                    avg_discount = db.query(func.avg(guide_col - price_col)) \
-                        .filter(model.task_id == task_id, price_col > 0, guide_col > 0).scalar()
-                    if avg_discount:
-                        extra["avg_discount"] = round(float(avg_discount), 2)
+                extra["series_count"] = dim1
 
-            prev_count = 0
-            if prev_task:
-                prev_count = db.query(func.count(model.id)).filter(model.task_id == prev_task.id).scalar() or 0
-
-            trend = []
-            for rt in reversed(recent_tasks):
-                trend.append(db.query(func.count(model.id)).filter(model.task_id == rt.id).scalar() or 0)
-
-            pdata[dtype] = {"count": count, "matched_count": matched_count,
-                           "delta": count - prev_count if prev_task else None, "trend": trend, **extra}
+            mc = matched_counts.get((pname, dtype), 0)
+            pdata[dtype] = {
+                "count": count, "matched_count": mc,
+                "delta": count - prev_count if prev_task else None,
+                "trend": trend, **extra,
+            }
         result[pname] = pdata
     return {"task_id": task_id, "platforms": result}
 
@@ -2237,48 +1680,90 @@ def raw_summary(task_id: int = None, db: Session = Depends(get_db)):
 @router.get("/origin/list")
 def origin_list(
     platform: str = "autohome", type: str = "price",
-    city: str = "", series_id: int = 0, crawl_date: str = "",
-    matched: str = "", page: int = 1, size: int = 50,
+    task_id: int = 0, city: str = "", series_id: int = 0, crawl_date: str = "",
+    matched: str = "", search: str = "", page: int = 1, size: int = 50,
     db: Session = Depends(get_db),
 ):
-    """原始数据列表，支持多维过滤，返回匹配状态"""
+    """原始数据列表，支持多维过滤，返回匹配状态和关联名称"""
     MODEL_MAP = {
-        ("autohome", "spec"): AhCarSpec, ("autohome", "dealer"): AhDealer, ("autohome", "price"): AhPrice,
-        ("dongchedi", "spec"): DcdCarSpec, ("dongchedi", "dealer"): DcdDealer, ("dongchedi", "price"): DcdPrice,
-        ("yiche", "spec"): YcCarSpec, ("yiche", "dealer"): YcDealer, ("yiche", "price"): YcPrice,
+        ("autohome", "spec"): AhCarSpec, ("autohome", "dealer"): AhDealer,
+        ("dongchedi", "spec"): DcdCarSpec, ("dongchedi", "dealer"): DcdDealer,
+        ("yiche", "spec"): YcCarSpec, ("yiche", "dealer"): YcDealer,
     }
     model = MODEL_MAP.get((platform, type))
     if not model:
         return {"error": "invalid platform/type"}
 
-    if not crawl_date:
-        task = db.query(CrawlTask).filter(CrawlTask.status == "done", CrawlTask.task_type == "full") \
-            .order_by(CrawlTask.id.desc()).first()
-        task_id = task.id if task else 0
-    else:
-        task = db.query(CrawlTask).filter(
-            func.date(CrawlTask.created_at) == crawl_date, CrawlTask.status == "done"
-        ).order_by(CrawlTask.id.desc()).first()
-        task_id = task.id if task else 0
+    if not task_id:
+        if not crawl_date:
+            task = db.query(CrawlTask).filter(CrawlTask.status == "done", CrawlTask.task_type.in_(["full", "specs", "dealers", "prices"])) \
+                .order_by(CrawlTask.id.desc()).first()
+            task_id = task.id if task else 0
+        else:
+            task = db.query(CrawlTask).filter(
+                func.date(CrawlTask.created_at) == crawl_date, CrawlTask.status == "done"
+            ).order_by(CrawlTask.id.desc()).first()
+            task_id = task.id if task else 0
 
     q = db.query(model).filter(model.task_id == task_id)
-    if city and hasattr(model, "city"):
-        q = q.filter(model.city == city)
+    if city:
+        if hasattr(model, "city"):
+            q = q.filter(model.city == city)
+        elif hasattr(model, "city_name"):
+            q = q.filter(model.city_name == city)
     if series_id and hasattr(model, "series_id"):
         q = q.filter(model.series_id == series_id)
+    if search and hasattr(model, "name"):
+        q = q.filter(model.name.like(f"%{search}%"))
 
     total = q.count()
     rows = q.order_by(model.id.desc()).offset((page - 1) * size).limit(size).all()
 
+    # 预加载关联名称（车系、车型、经销商、城市）
+    series_ids = list(set(getattr(r, "series_id", None) for r in rows if getattr(r, "series_id", None)))
+    series_map = {}
+    if series_ids:
+        for s in db.query(CarSeries).filter(CarSeries.id.in_(series_ids)).all():
+            series_map[s.id] = s.name
+
+    # 批量预加载 matched ID（替代逐行 N+1 查询）
+    UNIFIED_SPEC_FIELD = {"autohome": "autohome_spec_id", "dongchedi": "dongchedi_car_id", "yiche": "yiche_car_id"}
+    UNIFIED_DEALER_FIELD = {"autohome": "autohome_dealer_id", "dongchedi": "dongchedi_dealer_id", "yiche": "yiche_dealer_id"}
+    PLAT_SPEC_ID = {"autohome": "ah_spec_id", "dongchedi": "dcd_car_id", "yiche": "yc_car_id"}
+    PLAT_DEALER_ID = {"autohome": "ah_dealer_id", "dongchedi": "dcd_dealer_id", "yiche": "yc_dealer_id"}
+
+    matched_spec_map = {}
+    spec_pid_field = PLAT_SPEC_ID.get(platform)
+    unified_spec_field = UNIFIED_SPEC_FIELD.get(platform)
+    if spec_pid_field and unified_spec_field:
+        spec_pids = list(set(getattr(r, spec_pid_field, None) for r in rows if getattr(r, spec_pid_field, None)))
+        if spec_pids:
+            unified_col = getattr(CarSpec, unified_spec_field)
+            for s in db.query(CarSpec.id, unified_col).filter(unified_col.in_(spec_pids)).all():
+                matched_spec_map[s[1]] = s[0]
+
+    matched_dealer_map = {}
+    dealer_pid_field = PLAT_DEALER_ID.get(platform)
+    unified_dealer_field = UNIFIED_DEALER_FIELD.get(platform)
+    if dealer_pid_field and unified_dealer_field:
+        dealer_pids = list(set(getattr(r, dealer_pid_field, None) for r in rows if getattr(r, dealer_pid_field, None)))
+        if dealer_pids:
+            unified_col = getattr(Dealer, unified_dealer_field)
+            for d in db.query(Dealer.id, unified_col).filter(unified_col.in_([str(p) for p in dealer_pids])).all():
+                matched_dealer_map[d[1]] = d[0]
+
     items = []
     for row in rows:
         d = {c.name: getattr(row, c.name) for c in row.__table__.columns}
-        # Convert datetime/date to string for JSON
         for k, v in d.items():
             if hasattr(v, 'isoformat'):
                 d[k] = str(v)
-        d["matched_spec_id"] = _reverse_match_spec(db, platform, row)
-        d["matched_dealer_id"] = _reverse_match_dealer(db, platform, row)
+        d["series_name"] = series_map.get(d.get("series_id"), "")
+        # 批量查找的 matched ID
+        pid_spec = getattr(row, spec_pid_field, None) if spec_pid_field else None
+        pid_dealer = getattr(row, dealer_pid_field, None) if dealer_pid_field else None
+        d["matched_spec_id"] = matched_spec_map.get(pid_spec) if pid_spec else None
+        d["matched_dealer_id"] = matched_dealer_map.get(str(pid_dealer)) if pid_dealer else None
         items.append(d)
 
     if matched == "true":
@@ -2331,10 +1816,23 @@ def price_list(
     }
 
     rows = q.order_by(DealerPrice.id.desc()).offset((page - 1) * size).limit(size).all()
+
+    # 批量预加载 spec 和 series（替代逐行N+1查询）
+    spec_ids = list(set(dp.spec_id for dp, _, _ in rows if dp.spec_id))
+    series_ids = list(set(dp.series_id for dp, _, _ in rows if dp.series_id))
+    spec_map = {}
+    if spec_ids:
+        for sp in db.query(CarSpec).filter(CarSpec.id.in_(spec_ids)).all():
+            spec_map[sp.id] = sp
+    series_map = {}
+    if series_ids:
+        for s in db.query(CarSeries).filter(CarSeries.id.in_(series_ids)).all():
+            series_map[s.id] = s
+
     items = []
     for dp, dp_city, dealer_name in rows:
-        spec = db.query(CarSpec).filter(CarSpec.id == dp.spec_id).first() if dp.spec_id else None
-        series = db.query(CarSeries).filter(CarSeries.id == dp.series_id).first() if dp.series_id else None
+        spec = spec_map.get(dp.spec_id)
+        series = series_map.get(dp.series_id)
         items.append({
             "id": dp.id,
             "city": dp_city,
@@ -2354,25 +1852,15 @@ def price_list(
 
 @router.get("/prices/history")
 def price_history(spec_id: int, dealer_id: int, db: Session = Depends(get_db)):
-    """指定spec+dealer的历史报价"""
-    tasks = db.query(CrawlTask).filter(
-        CrawlTask.status == "done", CrawlTask.task_type == "full"
-    ).order_by(CrawlTask.id.desc()).limit(10).all()
-    result = []
-    for t in reversed(tasks):
-        prices = db.query(DealerPrice).filter(
-            DealerPrice.spec_id == spec_id,
-            DealerPrice.dealer_id == dealer_id,
-            DealerPrice.crawl_date == func.date(t.created_at),
-        ).all()
-        for p in prices:
-            result.append({
-                "crawl_date": str(p.crawl_date),
-                "task_id": t.id,
-                "source": p.source,
-                "price": p.dealer_price,
-            })
-    return result
+    """指定spec+dealer的历史报价（单条SQL替代逐任务查询）"""
+    rows = db.query(DealerPrice).filter(
+        DealerPrice.spec_id == spec_id,
+        DealerPrice.dealer_id == dealer_id,
+    ).order_by(DealerPrice.crawl_date.asc()).all()
+    return [
+        {"crawl_date": str(p.crawl_date), "source": p.source, "price": p.dealer_price}
+        for p in rows
+    ]
 
 
 @router.get("/prices/cross-platform")
