@@ -11,14 +11,13 @@ import random
 import logging
 import time as _time
 
-from app.models import CarSeries, AhCarSpec, City, Dealer, CarSpec
+from app.models import CarSeries, City, Dealer
 from app.scrapers.base import (
     safe_request, get_breaker, create_shared_client, AUTOHOME_HEADERS, _cn_today,
 )
 from app.scrapers.db_ops import (
-    upsert_ah_spec, deactivate_ah_missing,
-    upsert_ah_dealer, upsert_dealer_price,
-    log_api_call,
+    insert_origin_spec, insert_origin_dealer, insert_origin_price,
+    log_api_call, extract_short_name,
 )
 
 logger = logging.getLogger(__name__)
@@ -38,14 +37,26 @@ class AutohomeScraper:
         phases = phases or ["specs", "prices"]
         total = 0
         async with create_shared_client() as self._client:
+            series_sem = asyncio.Semaphore(5)  # 最多5个车系同时采集
+            async def _run_with_sem(coro):
+                async with series_sem:
+                    return await coro
             if "specs" in phases:
-                for series in series_list:
-                    if series.autohome_id:
-                        total += await self.fetch_specs(series)
+                tasks = [_run_with_sem(self.fetch_specs(s)) for s in series_list if s.autohome_id]
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                for r in results:
+                    if isinstance(r, int):
+                        total += r
+                    elif isinstance(r, Exception):
+                        logger.error(f"[AH specs] 车系采集异常: {r}")
             if "dealers" in phases:
-                for series in series_list:
-                    if series.autohome_id:
-                        total += await self.fetch_dealers(series)
+                tasks = [_run_with_sem(self.fetch_dealers(s)) for s in series_list if s.autohome_id]
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                for r in results:
+                    if isinstance(r, int):
+                        total += r
+                    elif isinstance(r, Exception):
+                        logger.error(f"[AH dealers] 车系采集异常: {r}")
             if "prices" in phases:
                 db = self.db_factory()
                 try:
@@ -90,14 +101,11 @@ class AutohomeScraper:
                 duration_ms=duration, proxy_ip=proxy_ip,
             )
 
+            today = _cn_today()
             for spec in specs:
                 guide = round(spec["guide_price"] / 10000, 2) if spec.get("guide_price") else None
-                upsert_ah_spec(db, series.id, self.task_id,
-                               spec["spec_id"], spec["spec_name"], guide)
-            db.commit()
-
-            active_ids = [s["spec_id"] for s in specs if s.get("spec_id")]
-            deactivate_ah_missing(db, series.id, active_ids)
+                insert_origin_spec(db, self.task_id, today, "autohome",
+                                   series.id, spec["spec_id"], spec["spec_name"], guide)
             db.commit()
 
             logger.info(f"[AH specs] {series.name}: {len(specs)} 款")
@@ -199,8 +207,10 @@ class AutohomeScraper:
                 for item in items:
                     if not item.get("dealer_id"):
                         continue
-                    upsert_ah_dealer(
-                        db, self.task_id, item["dealer_id"], item["dealer_name"],
+                    insert_origin_dealer(
+                        db, self.task_id, _cn_today(), "autohome",
+                        item["dealer_id"], item["dealer_name"],
+                        item.get("short_name", ""),
                         item.get("province", ""), item.get("city", ""),
                         item.get("dealer_type", "4S店"),
                         address=item.get("address", ""),
@@ -269,22 +279,11 @@ class AutohomeScraper:
 
     async def fetch_prices(self, series: CarSeries, all_dealers: list) -> int:
         """遍历 unified dealer，调用 getdealerspeclist 获取全车型报价"""
-        db = self.db_factory()
-        try:
-            spec_map = {}
-            for s in db.query(CarSpec).filter(
-                CarSpec.series_id == series.id,
-                CarSpec.autohome_spec_id.isnot(None),
-            ).all():
-                spec_map[s.autohome_spec_id] = s.id
-        finally:
-            db.close()
-
         dealers = [d for d in all_dealers if d.autohome_dealer_id]
 
         retry_queue = []
         tasks = [
-            self._fetch_dealer_prices(series, dealer, spec_map, retry_queue)
+            self._fetch_dealer_prices(series, dealer, retry_queue)
             for dealer in dealers
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -296,7 +295,7 @@ class AutohomeScraper:
             failed = retry_queue.copy()
             retry_queue.clear()
             logger.info(f"[AH prices] {series.name}: 补采第{round_num+1}轮 {len(failed)} 个请求")
-            retry_tasks = [self._fetch_dealer_prices(s, d, sm, retry_queue) for s, d, sm in failed]
+            retry_tasks = [self._fetch_dealer_prices(s, d, retry_queue) for s, d in failed]
             retry_results = await asyncio.gather(*retry_tasks, return_exceptions=True)
             retry_ok = sum(r for r in retry_results if isinstance(r, int))
             total += retry_ok
@@ -307,7 +306,7 @@ class AutohomeScraper:
         logger.info(f"[AH prices] {series.name}: {total} 条报价（{len(dealers)} 经销商）")
         return total
 
-    async def _fetch_dealer_prices(self, series: CarSeries, dealer, spec_map: dict, retry_queue: list) -> int:
+    async def _fetch_dealer_prices(self, series: CarSeries, dealer, retry_queue: list) -> int:
         """单个经销商的报价采集"""
         async with self.sem:
             if self.breaker.is_open:
@@ -330,7 +329,7 @@ class AutohomeScraper:
                         error_msg="dealer报价API请求失败",
                         response_body=resp_text, duration_ms=duration, proxy_ip=proxy_ip,
                     )
-                    retry_queue.append((series, dealer, spec_map))
+                    retry_queue.append((series, dealer))
                     return 0
 
                 if not items:
@@ -361,10 +360,12 @@ class AutohomeScraper:
                     guide = round(orig_p / 10000, 2) if orig_p else None
                     disc = round(guide - d_price, 2) if guide and d_price and guide > d_price else None
 
-                    spec_id = spec_map.get(ah_spec_id, 0)
-                    upsert_dealer_price(
-                        db, today, dealer.id, series.id,
-                        spec_id, "autohome", d_price, guide, disc,
+                    insert_origin_price(
+                        db, self.task_id, today, "autohome", series.id,
+                        platform_dealer_id=str(dealer.autohome_dealer_id),
+                        platform_spec_id=str(ah_spec_id) if ah_spec_id else None,
+                        spec_name=item.get("spec_name", ""),
+                        dealer_price_val=d_price, guide_price=guide, discount=disc,
                     )
                     count += 1
                 db.commit()

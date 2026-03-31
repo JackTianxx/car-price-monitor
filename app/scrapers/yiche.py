@@ -14,16 +14,15 @@ import logging
 import time as _time
 import urllib.parse
 
-from app.models import CarSeries, YcCarSpec, City
+from app.models import CarSeries, City, OriginSpec
 from app.scrapers.base import (
     safe_request, get_breaker, create_shared_client,
     YICHE_HEADERS, YICHE_PC_CID,
-    YICHE_PC_ENCRYPT_KEY, yiche_decrypt,
+    YICHE_PC_ENCRYPT_KEY, yiche_decrypt, _cn_today,
 )
 from app.scrapers.db_ops import (
-    upsert_yc_spec, deactivate_yc_missing,
-    upsert_yc_dealer,
-    log_api_call,
+    insert_origin_spec, insert_origin_dealer,
+    log_api_call, extract_short_name,
 )
 
 logger = logging.getLogger(__name__)
@@ -66,10 +65,18 @@ class YicheScraper:
         phases = phases or ["specs", "prices"]
         total = 0
         async with create_shared_client() as self._client:
+            series_sem = asyncio.Semaphore(5)
+            async def _run_with_sem(coro):
+                async with series_sem:
+                    return await coro
             if "specs" in phases:
-                for series in series_list:
-                    if series.yiche_slug and series.yiche_slug.isdigit():
-                        total += await self.fetch_specs(series)
+                tasks = [_run_with_sem(self.fetch_specs(s)) for s in series_list if s.yiche_slug and s.yiche_slug.isdigit()]
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                for r in results:
+                    if isinstance(r, int):
+                        total += r
+                    elif isinstance(r, Exception):
+                        logger.error(f"[YC specs] 车系采集异常: {r}")
             if "dealers" in phases:
                 db = self.db_factory()
                 try:
@@ -79,9 +86,13 @@ class YicheScraper:
                     ).all()
                 finally:
                     db.close()
-                for series in series_list:
-                    if series.yiche_slug and series.yiche_slug.isdigit():
-                        total += await self.fetch_dealers(series, cities)
+                tasks = [_run_with_sem(self.fetch_dealers(s, cities)) for s in series_list if s.yiche_slug and s.yiche_slug.isdigit()]
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                for r in results:
+                    if isinstance(r, int):
+                        total += r
+                    elif isinstance(r, Exception):
+                        logger.error(f"[YC dealers] 车系采集异常: {r}")
             if "prices" in phases:
                 logger.info("[YC prices] 易车网 dealer×series 接口待定，跳过报价采集")
         return total
@@ -112,14 +123,11 @@ class YicheScraper:
                 duration_ms=duration, proxy_ip=proxy_ip,
             )
 
+            today = _cn_today()
             for car in cars:
                 guide = float(car["refer_price"]) if car.get("refer_price") else None
-                upsert_yc_spec(db, series.id, self.task_id,
-                               car["car_id"], car["name"], guide)
-            db.commit()
-
-            active_ids = [c["car_id"] for c in cars if c.get("car_id")]
-            deactivate_yc_missing(db, series.id, active_ids)
+                insert_origin_spec(db, self.task_id, today, "yiche",
+                                   series.id, car["car_id"], car["name"], guide)
             db.commit()
 
             logger.info(f"[YC specs] {series.name}: {len(cars)} 款")
@@ -173,19 +181,19 @@ class YicheScraper:
             return 0
         db = self.db_factory()
         try:
-            car_specs = db.query(YcCarSpec).filter(
-                YcCarSpec.series_id == series.id,
-                YcCarSpec.is_active == True,
-            ).all()
+            origin = db.query(OriginSpec).filter(
+                OriginSpec.series_id == series.id,
+                OriginSpec.platform == "yiche",
+            ).order_by(OriginSpec.id.desc()).first()
         finally:
             db.close()
 
-        if not car_specs:
-            logger.info(f"[YC dealers] {series.name}: 无车型，跳过")
+        if not origin:
+            logger.info(f"[YC dealers] {series.name}: 无车型快照，跳过")
             return 0
 
-        # 取第一个 car_id 即可（同车系经销商基本一致）
-        car_id = str(car_specs[0].yc_car_id)
+        # 取一个 car_id 即可（同车系经销商基本一致）
+        car_id = str(origin.platform_spec_id)
         serial_id = str(series.yiche_slug) if series.yiche_slug else ""
 
         tasks = [self._fetch_dealers_city(series, car_id, serial_id, city) for city in cities]
@@ -234,8 +242,11 @@ class YicheScraper:
                     # 过滤跨城推荐
                     if item.get("dealer_city_id") and item["dealer_city_id"] != city_id_int:
                         continue
-                    upsert_yc_dealer(
-                        db, self.task_id, str(item["dealer_id"]), item["dealer_name"],
+                    dealer_name = item["dealer_name"]
+                    insert_origin_dealer(
+                        db, self.task_id, _cn_today(), "yiche",
+                        str(item["dealer_id"]), dealer_name,
+                        extract_short_name(dealer_name),
                         "", item.get("city_name", ""),
                         "", address=item.get("address", ""),
                     )

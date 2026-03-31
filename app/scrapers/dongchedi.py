@@ -13,15 +13,14 @@ import logging
 import time as _time
 import urllib.parse
 
-from app.models import CarSeries, DcdCarSpec, City, Dealer, CarSpec
+from app.models import CarSeries, City, Dealer, OriginSpec
 from app.scrapers.base import (
     safe_request, get_breaker, create_shared_client,
     DONGCHEDI_HEADERS, DONGCHEDI_AID, _cn_today,
 )
 from app.scrapers.db_ops import (
-    upsert_dcd_spec, deactivate_dcd_missing,
-    upsert_dcd_dealer, upsert_dealer_price,
-    log_api_call,
+    insert_origin_spec, insert_origin_dealer, insert_origin_price,
+    log_api_call, extract_short_name,
     parse_city_from_address,
 )
 
@@ -42,10 +41,18 @@ class DongchediScraper:
         phases = phases or ["specs", "prices"]
         total = 0
         async with create_shared_client() as self._client:
+            series_sem = asyncio.Semaphore(5)
+            async def _run_with_sem(coro):
+                async with series_sem:
+                    return await coro
             if "specs" in phases:
-                for series in series_list:
-                    if series.dongchedi_id:
-                        total += await self.fetch_specs(series)
+                tasks = [_run_with_sem(self.fetch_specs(s)) for s in series_list if s.dongchedi_id]
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                for r in results:
+                    if isinstance(r, int):
+                        total += r
+                    elif isinstance(r, Exception):
+                        logger.error(f"[DCD specs] 车系采集异常: {r}")
             if "dealers" in phases:
                 db = self.db_factory()
                 try:
@@ -56,9 +63,13 @@ class DongchediScraper:
                     ).all()
                 finally:
                     db.close()
-                for series in series_list:
-                    if series.dongchedi_id:
-                        total += await self.fetch_dealers(series, cities)
+                tasks = [_run_with_sem(self.fetch_dealers(s, cities)) for s in series_list if s.dongchedi_id]
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                for r in results:
+                    if isinstance(r, int):
+                        total += r
+                    elif isinstance(r, Exception):
+                        logger.error(f"[DCD dealers] 车系采集异常: {r}")
             if "prices" in phases:
                 db = self.db_factory()
                 try:
@@ -102,13 +113,10 @@ class DongchediScraper:
                 duration_ms=duration, proxy_ip=proxy_ip,
             )
 
+            today = _cn_today()
             for car in cars:
-                upsert_dcd_spec(db, series.id, self.task_id,
-                                car["car_id"], car["car_name"], car.get("guide_price"))
-            db.commit()
-
-            active_ids = [c["car_id"] for c in cars if c.get("car_id")]
-            deactivate_dcd_missing(db, series.id, active_ids)
+                insert_origin_spec(db, self.task_id, today, "dongchedi",
+                                   series.id, car["car_id"], car["car_name"], car.get("guide_price"))
             db.commit()
 
             logger.info(f"[DCD specs] {series.name}: {len(cars)} 款")
@@ -178,19 +186,19 @@ class DongchediScraper:
             return 0
         db = self.db_factory()
         try:
-            car_specs = db.query(DcdCarSpec).filter(
-                DcdCarSpec.series_id == series.id,
-                DcdCarSpec.is_active == True,
-            ).all()
+            origin = db.query(OriginSpec).filter(
+                OriginSpec.series_id == series.id,
+                OriginSpec.platform == "dongchedi",
+            ).order_by(OriginSpec.id.desc()).first()
         finally:
             db.close()
 
-        if not car_specs:
-            logger.info(f"[DCD dealers] {series.name}: 无车型，跳过")
+        if not origin:
+            logger.info(f"[DCD dealers] {series.name}: 无车型快照，跳过")
             return 0
 
-        # 取第一个 car_id 即可（同车系经销商基本一致）
-        car_id = car_specs[0].dcd_car_id
+        # 取一个 car_id 即可（同车系经销商基本一致）
+        car_id = int(origin.platform_spec_id)
 
         tasks = [self._fetch_dealers_city(series, car_id, city) for city in cities]
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -240,9 +248,11 @@ class DongchediScraper:
                     # 跨城过滤：地址能解析出城市且不匹配查询城市 → 跳过
                     if real_city and real_city != query_city:
                         continue
-                    upsert_dcd_dealer(
-                        db, self.task_id, dealer_id,
-                        item.get("dealer_name", ""),
+                    dealer_name = item.get("dealer_name", "")
+                    insert_origin_dealer(
+                        db, self.task_id, _cn_today(), "dongchedi",
+                        dealer_id, dealer_name,
+                        extract_short_name(dealer_name),
                         city.province, real_city or query_city,
                         item.get("dealer_type_name", "4S店"),
                         address=address,
@@ -262,22 +272,11 @@ class DongchediScraper:
 
     async def fetch_prices(self, series: CarSeries, all_dealers: list) -> int:
         """遍历 unified dealer，调用 get_car_list 获取全车型报价"""
-        db = self.db_factory()
-        try:
-            spec_map = {}
-            for s in db.query(CarSpec).filter(
-                CarSpec.series_id == series.id,
-                CarSpec.dongchedi_car_id.isnot(None),
-            ).all():
-                spec_map[s.dongchedi_car_id] = s.id
-        finally:
-            db.close()
-
         dealers = [d for d in all_dealers if d.dongchedi_dealer_id]
 
         retry_queue = []
         tasks = [
-            self._fetch_dealer_prices(series, dealer, spec_map, retry_queue)
+            self._fetch_dealer_prices(series, dealer, retry_queue)
             for dealer in dealers
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -289,7 +288,7 @@ class DongchediScraper:
             failed = retry_queue.copy()
             retry_queue.clear()
             logger.info(f"[DCD prices] {series.name}: 补采第{round_num+1}轮 {len(failed)} 个请求")
-            retry_tasks = [self._fetch_dealer_prices(s, d, sm, retry_queue) for s, d, sm in failed]
+            retry_tasks = [self._fetch_dealer_prices(s, d, retry_queue) for s, d in failed]
             retry_results = await asyncio.gather(*retry_tasks, return_exceptions=True)
             retry_ok = sum(r for r in retry_results if isinstance(r, int))
             total += retry_ok
@@ -300,7 +299,7 @@ class DongchediScraper:
         logger.info(f"[DCD prices] {series.name}: {total} 条报价（{len(dealers)} 经销商）")
         return total
 
-    async def _fetch_dealer_prices(self, series: CarSeries, dealer, spec_map: dict, retry_queue: list) -> int:
+    async def _fetch_dealer_prices(self, series: CarSeries, dealer, retry_queue: list) -> int:
         """单个经销商的报价采集"""
         async with self.sem:
             if self.breaker.is_open:
@@ -324,7 +323,7 @@ class DongchediScraper:
                         error_msg="dealer报价API请求失败",
                         response_body=resp_text, duration_ms=duration, proxy_ip=proxy_ip,
                     )
-                    retry_queue.append((series, dealer, spec_map))
+                    retry_queue.append((series, dealer))
                     return 0
 
                 if not items:
@@ -351,12 +350,14 @@ class DongchediScraper:
                     if not dcd_car_id or not price_val:
                         continue
 
-                    spec_id = spec_map.get(dcd_car_id, 0)
                     guide = item.get("guide_price")
                     disc = round(guide - price_val, 2) if guide and price_val and guide > price_val else None
-                    upsert_dealer_price(
-                        db, today, dealer.id, series.id,
-                        spec_id, "dongchedi", price_val, guide, disc,
+                    insert_origin_price(
+                        db, self.task_id, today, "dongchedi", series.id,
+                        platform_dealer_id=str(dealer.dongchedi_dealer_id),
+                        platform_spec_id=str(dcd_car_id) if dcd_car_id else None,
+                        spec_name=item.get("car_name", ""),
+                        dealer_price_val=price_val, guide_price=guide, discount=disc,
                     )
                     count += 1
                 db.commit()
