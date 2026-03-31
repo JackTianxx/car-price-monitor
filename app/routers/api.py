@@ -6,8 +6,7 @@ from sqlalchemy import func, distinct, case, text
 from app.database import get_db, SessionLocal
 from app.models import (
     CrawlTask, CarSeries, CarSpec, Dealer, DealerPrice, City,
-    AhCarSpec, AhDealer, DcdCarSpec, DcdDealer,
-    YcCarSpec, YcDealer, ApiCallLog,
+    OriginSpec, OriginDealer, OriginPrice, ApiCallLog,
 )
 from app.orchestrator import run_specs, run_dealers, run_prices
 from app.scrapers.search import (
@@ -18,57 +17,26 @@ from app.scrapers.search import (
 )
 from app.scheduler import get_schedule_status, toggle_scheduler, update_schedule_time
 
+
 router = APIRouter(prefix="/api")
 
 
 # ========== 辅助函数 ==========
 
-def _count_matched(db, platform, dtype, task_id):
-    """统计某平台某类型在指定任务中已匹配到统一表的数量"""
-    MATCH_MAP = {
-        ("autohome", "spec"): (AhCarSpec, "ah_spec_id", CarSpec, "autohome_spec_id"),
-        ("autohome", "dealer"): (AhDealer, "ah_dealer_id", Dealer, "autohome_dealer_id"),
-        ("dongchedi", "spec"): (DcdCarSpec, "dcd_car_id", CarSpec, "dongchedi_car_id"),
-        ("dongchedi", "dealer"): (DcdDealer, "dcd_dealer_id", Dealer, "dongchedi_dealer_id"),
-        ("yiche", "spec"): (YcCarSpec, "yc_car_id", CarSpec, "yiche_car_id"),
-        ("yiche", "dealer"): (YcDealer, "yc_dealer_id", Dealer, "yiche_dealer_id"),
+def _count_origin(db, task_id: int, platform: str = None) -> dict:
+    """统计某任务的 origin 数据量"""
+    q_spec = db.query(func.count(OriginSpec.id)).filter(OriginSpec.task_id == task_id)
+    q_dealer = db.query(func.count(OriginDealer.id)).filter(OriginDealer.task_id == task_id)
+    q_price = db.query(func.count(OriginPrice.id)).filter(OriginPrice.task_id == task_id)
+    if platform:
+        q_spec = q_spec.filter(OriginSpec.platform == platform)
+        q_dealer = q_dealer.filter(OriginDealer.platform == platform)
+        q_price = q_price.filter(OriginPrice.platform == platform)
+    return {
+        "specs": q_spec.scalar() or 0,
+        "dealers": q_dealer.scalar() or 0,
+        "prices": q_price.scalar() or 0,
     }
-    mapping = MATCH_MAP.get((platform, dtype))
-    if not mapping:
-        return 0
-    origin_model, origin_id_field, unified_model, unified_id_field = mapping
-    origin_ids = db.query(getattr(origin_model, origin_id_field)) \
-        .filter(origin_model.task_id == task_id).subquery()
-    return db.query(func.count()).select_from(unified_model) \
-        .filter(getattr(unified_model, unified_id_field).in_(origin_ids)).scalar() or 0
-
-
-def _reverse_match_spec(db, platform, row):
-    field_map = {"autohome": "autohome_spec_id", "dongchedi": "dongchedi_car_id", "yiche": "yiche_car_id"}
-    plat_id_fields = {"autohome": "ah_spec_id", "dongchedi": "dcd_car_id", "yiche": "yc_car_id"}
-    pid_field = plat_id_fields.get(platform)
-    if not pid_field or not hasattr(row, pid_field):
-        return None
-    pid = getattr(row, pid_field, None)
-    if not pid:
-        return None
-    unified_field = field_map.get(platform)
-    spec = db.query(CarSpec.id).filter(getattr(CarSpec, unified_field) == pid).first()
-    return spec[0] if spec else None
-
-
-def _reverse_match_dealer(db, platform, row):
-    field_map = {"autohome": "autohome_dealer_id", "dongchedi": "dongchedi_dealer_id", "yiche": "yiche_dealer_id"}
-    plat_id_fields = {"autohome": "ah_dealer_id", "dongchedi": "dcd_dealer_id", "yiche": "yc_dealer_id"}
-    pid_field = plat_id_fields.get(platform)
-    if not pid_field or not hasattr(row, pid_field):
-        return None
-    pid = getattr(row, pid_field, None)
-    if not pid:
-        return None
-    unified_field = field_map.get(platform)
-    dealer = db.query(Dealer.id).filter(getattr(Dealer, unified_field) == str(pid)).first()
-    return dealer[0] if dealer else None
 
 
 # ========== 车系管理 ==========
@@ -425,48 +393,27 @@ def dealer_detail(dealer_id: int, db: Session = Depends(get_db)):
         "platforms": {},
     }
 
-    # 从 origin 表查各平台详情（取 updated_at 最新的一条）
-    if d.autohome_dealer_id:
-        ah = db.query(AhDealer).filter(
-            AhDealer.ah_dealer_id == d.autohome_dealer_id
-        ).order_by(AhDealer.updated_at.desc()).first()
-        if ah:
-            result["platforms"]["autohome"] = {
-                "platform_id": ah.ah_dealer_id,
-                "name": ah.name,
-                "short_name": ah.short_name,
-                "address": ah.address,
-                "city": ah.city,
-                "province": ah.province,
-            }
-
-    if d.dongchedi_dealer_id:
-        dcd = db.query(DcdDealer).filter(
-            DcdDealer.dcd_dealer_id == d.dongchedi_dealer_id
-        ).order_by(DcdDealer.updated_at.desc()).first()
-        if dcd:
-            result["platforms"]["dongchedi"] = {
-                "platform_id": dcd.dcd_dealer_id,
-                "name": dcd.name,
-                "short_name": dcd.short_name,
-                "address": dcd.address,
-                "city": dcd.city,
-                "province": dcd.province,
-            }
-
-    if d.yiche_dealer_id:
-        yc = db.query(YcDealer).filter(
-            YcDealer.yc_dealer_id == d.yiche_dealer_id
-        ).order_by(YcDealer.updated_at.desc()).first()
-        if yc:
-            result["platforms"]["yiche"] = {
-                "platform_id": yc.yc_dealer_id,
-                "name": yc.name,
-                "short_name": yc.short_name,
-                "address": yc.address,
-                "city": yc.city,
-                "province": yc.province,
-            }
+    # 从 origin_dealer 表查各平台详情（取 id 最大的一条即最新快照）
+    PLATFORM_FIELDS = {
+        "autohome": d.autohome_dealer_id,
+        "dongchedi": d.dongchedi_dealer_id,
+        "yiche": d.yiche_dealer_id,
+    }
+    for plat, pid in PLATFORM_FIELDS.items():
+        if pid:
+            origin = db.query(OriginDealer).filter(
+                OriginDealer.platform == plat,
+                OriginDealer.platform_dealer_id == str(pid),
+            ).order_by(OriginDealer.id.desc()).first()
+            if origin:
+                result["platforms"][plat] = {
+                    "platform_id": origin.platform_dealer_id,
+                    "name": origin.name,
+                    "short_name": origin.short_name,
+                    "address": origin.address,
+                    "city": origin.city,
+                    "province": origin.province,
+                }
 
     return result
 
@@ -581,15 +528,24 @@ def dealer_workbench(city: str, db: Session = Depends(get_db)):
 
     ah_names = {}
     if ah_ids:
-        for r in db.query(AhDealer.ah_dealer_id, AhDealer.name).filter(AhDealer.ah_dealer_id.in_(ah_ids)).distinct():
+        for r in db.query(OriginDealer.platform_dealer_id, OriginDealer.name).filter(
+            OriginDealer.platform == "autohome",
+            OriginDealer.platform_dealer_id.in_([str(x) for x in ah_ids]),
+        ).distinct():
             ah_names[r[0]] = r[1]
     dcd_names = {}
     if dcd_ids:
-        for r in db.query(DcdDealer.dcd_dealer_id, DcdDealer.name).filter(DcdDealer.dcd_dealer_id.in_(dcd_ids)).distinct():
+        for r in db.query(OriginDealer.platform_dealer_id, OriginDealer.name).filter(
+            OriginDealer.platform == "dongchedi",
+            OriginDealer.platform_dealer_id.in_([str(x) for x in dcd_ids]),
+        ).distinct():
             dcd_names[r[0]] = r[1]
     yc_names = {}
     if yc_ids:
-        for r in db.query(YcDealer.yc_dealer_id, YcDealer.name).filter(YcDealer.yc_dealer_id.in_(yc_ids)).distinct():
+        for r in db.query(OriginDealer.platform_dealer_id, OriginDealer.name).filter(
+            OriginDealer.platform == "yiche",
+            OriginDealer.platform_dealer_id.in_([str(x) for x in yc_ids]),
+        ).distinct():
             yc_names[r[0]] = r[1]
 
     result = []
@@ -601,9 +557,9 @@ def dealer_workbench(city: str, db: Session = Depends(get_db)):
             "short_name": d.short_name or "",
             "match_status": d.match_status or "",
             "platform_count": pc,
-            "ah": {"id": str(d.autohome_dealer_id), "name": ah_names.get(d.autohome_dealer_id, d.autohome_name or "")} if d.autohome_dealer_id else None,
-            "dcd": {"id": str(d.dongchedi_dealer_id), "name": dcd_names.get(d.dongchedi_dealer_id, d.dongchedi_name or "")} if d.dongchedi_dealer_id else None,
-            "yc": {"id": str(d.yiche_dealer_id), "name": yc_names.get(d.yiche_dealer_id, d.yiche_name or "")} if d.yiche_dealer_id else None,
+            "ah": {"id": str(d.autohome_dealer_id), "name": ah_names.get(str(d.autohome_dealer_id), d.autohome_name or "")} if d.autohome_dealer_id else None,
+            "dcd": {"id": str(d.dongchedi_dealer_id), "name": dcd_names.get(str(d.dongchedi_dealer_id), d.dongchedi_name or "")} if d.dongchedi_dealer_id else None,
+            "yc": {"id": str(d.yiche_dealer_id), "name": yc_names.get(str(d.yiche_dealer_id), d.yiche_name or "")} if d.yiche_dealer_id else None,
         })
     # 排序：单平台在前（待处理），多平台在后
     result.sort(key=lambda x: (-x["platform_count"] == 3, x["platform_count"], x["name"]))
@@ -724,23 +680,25 @@ def dealer_workbench_v2(city: str, db: Session = Depends(get_db)):
         if d.yiche_dealer_id:
             yc_unified[d.yiche_dealer_id] = info
 
-    def _query_origin(model, id_field, unified_map):
-        # 按 platform_id 去重取最新
+    def _query_origin_platform(platform_name, unified_map):
+        # 按 platform_dealer_id 去重取最新
         subq = db.query(
-            getattr(model, id_field),
-            func.max(model.id).label("max_id")
+            OriginDealer.platform_dealer_id,
+            func.max(OriginDealer.id).label("max_id")
         ).filter(
-            model.city == city
-        ).group_by(getattr(model, id_field)).subquery()
+            OriginDealer.platform == platform_name,
+            OriginDealer.city == city,
+        ).group_by(OriginDealer.platform_dealer_id).subquery()
 
-        rows = db.query(model).join(
-            subq, model.id == subq.c.max_id
+        rows = db.query(OriginDealer).join(
+            subq, OriginDealer.id == subq.c.max_id
         ).all()
 
         result = []
         for r in rows:
-            pid = getattr(r, id_field)
-            ui = unified_map.get(pid)
+            pid = r.platform_dealer_id
+            # unified_map keys may be int or str, try both
+            ui = unified_map.get(pid) or unified_map.get(int(pid)) if pid and pid.isdigit() else unified_map.get(pid)
             result.append({
                 "origin_id": r.id,
                 "platform_id": str(pid),
@@ -752,7 +710,7 @@ def dealer_workbench_v2(city: str, db: Session = Depends(get_db)):
                 "platform_count": ui["platform_count"] if ui else 0,
                 "platforms_matched": ui["platforms_matched"] if ui else [],
             })
-        # 排序：2平台 → 1平台 → 3平台 → 0平台
+        # 排序：2平台 -> 1平台 -> 3平台 -> 0平台
         def _sort_key(x):
             pc = x["platform_count"]
             if pc == 2: return (0, x["name"])
@@ -762,9 +720,9 @@ def dealer_workbench_v2(city: str, db: Session = Depends(get_db)):
         result.sort(key=_sort_key)
         return result
 
-    ah_dealers = _query_origin(AhDealer, "ah_dealer_id", ah_unified)
-    dcd_dealers = _query_origin(DcdDealer, "dcd_dealer_id", dcd_unified)
-    yc_dealers = _query_origin(YcDealer, "yc_dealer_id", yc_unified)
+    ah_dealers = _query_origin_platform("autohome", ah_unified)
+    dcd_dealers = _query_origin_platform("dongchedi", dcd_unified)
+    yc_dealers = _query_origin_platform("yiche", yc_unified)
 
     return {
         "city": city,
@@ -1185,28 +1143,17 @@ def origin_stats(task_id: int = None, db: Session = Depends(get_db)):
             .order_by(CrawlTask.id.desc()).first()
         task_id = latest[0] if latest else None
 
-    def _count(model, extra_filter=None):
-        q = db.query(func.count(model.id))
+    platforms = {}
+    for pname in ["autohome", "dongchedi", "yiche"]:
+        spec_q = db.query(func.count(OriginSpec.id)).filter(OriginSpec.platform == pname)
+        dealer_q = db.query(func.count(OriginDealer.id)).filter(OriginDealer.platform == pname)
         if task_id:
-            q = q.filter(model.task_id == task_id)
-        if extra_filter is not None:
-            q = q.filter(extra_filter)
-        return q.scalar() or 0
-
-    platforms = {
-        "autohome": {
-            "spec": _count(AhCarSpec, AhCarSpec.is_active == True),
-            "dealer": _count(AhDealer),
-        },
-        "dongchedi": {
-            "spec": _count(DcdCarSpec, DcdCarSpec.is_active == True),
-            "dealer": _count(DcdDealer),
-        },
-        "yiche": {
-            "spec": _count(YcCarSpec, YcCarSpec.is_active == True),
-            "dealer": _count(YcDealer),
-        },
-    }
+            spec_q = spec_q.filter(OriginSpec.task_id == task_id)
+            dealer_q = dealer_q.filter(OriginDealer.task_id == task_id)
+        platforms[pname] = {
+            "spec": spec_q.scalar() or 0,
+            "dealer": dealer_q.scalar() or 0,
+        }
     # API 调用日志统计
     api_q = db.query(func.count(ApiCallLog.id))
     api_fail_q = db.query(func.count(ApiCallLog.id)).filter(ApiCallLog.success == False)
@@ -1245,74 +1192,49 @@ def origin_detail(
             return q.filter(model.task_id == task_id)
         return q
 
-    if platform == "autohome":
-        if tab == "spec":
-            total = _apply_task_filter(db.query(func.count(AhCarSpec.id)), AhCarSpec).scalar() or 0
-            q = db.query(AhCarSpec, CarSeries.name).outerjoin(CarSeries, AhCarSpec.series_id == CarSeries.id)
-            q = _apply_task_filter(q, AhCarSpec)
-            rows = q.order_by(AhCarSpec.id.desc()).offset(offset).limit(size).all()
-            return {"task_id": task_id, "total": total, "data": [
-                {"id": r[0].id, "task_id": r[0].task_id, "series_name": r[1], "ah_spec_id": r[0].ah_spec_id,
-                 "name": r[0].name, "guide_price": r[0].guide_price, "is_active": r[0].is_active}
-                for r in rows
-            ]}
-        elif tab == "dealer":
-            total = _apply_task_filter(db.query(func.count(AhDealer.id)), AhDealer).scalar() or 0
-            q = _apply_task_filter(db.query(AhDealer), AhDealer)
-            rows = q.order_by(AhDealer.id.desc()).offset(offset).limit(size).all()
-            return {"task_id": task_id, "total": total, "data": [
-                {"id": r.id, "task_id": r.task_id, "ah_dealer_id": r.ah_dealer_id, "name": r.name,
-                 "city": r.city, "province": r.province, "dealer_type": r.dealer_type}
-                for r in rows
-            ]}
-        else:  # price（已删除）
-            return {"task_id": task_id, "total": 0, "data": []}
-
-    elif platform == "dongchedi":
-        if tab == "spec":
-            total = _apply_task_filter(db.query(func.count(DcdCarSpec.id)), DcdCarSpec).scalar() or 0
-            q = db.query(DcdCarSpec, CarSeries.name).outerjoin(CarSeries, DcdCarSpec.series_id == CarSeries.id)
-            q = _apply_task_filter(q, DcdCarSpec)
-            rows = q.order_by(DcdCarSpec.id.desc()).offset(offset).limit(size).all()
-            return {"task_id": task_id, "total": total, "data": [
-                {"id": r[0].id, "task_id": r[0].task_id, "series_name": r[1], "dcd_car_id": r[0].dcd_car_id,
-                 "name": r[0].name, "guide_price": r[0].guide_price, "is_active": r[0].is_active}
-                for r in rows
-            ]}
-        elif tab == "dealer":
-            total = _apply_task_filter(db.query(func.count(DcdDealer.id)), DcdDealer).scalar() or 0
-            q = _apply_task_filter(db.query(DcdDealer), DcdDealer)
-            rows = q.order_by(DcdDealer.id.desc()).offset(offset).limit(size).all()
-            return {"task_id": task_id, "total": total, "data": [
-                {"id": r.id, "task_id": r.task_id, "dcd_dealer_id": r.dcd_dealer_id, "name": r.name,
-                 "city": r.city, "province": r.province, "dealer_type": r.dealer_type}
-                for r in rows
-            ]}
-        else:  # price（已删除）
-            return {"task_id": task_id, "total": 0, "data": []}
-
-    else:  # yiche
-        if tab == "spec":
-            total = _apply_task_filter(db.query(func.count(YcCarSpec.id)), YcCarSpec).scalar() or 0
-            q = db.query(YcCarSpec, CarSeries.name).outerjoin(CarSeries, YcCarSpec.series_id == CarSeries.id)
-            q = _apply_task_filter(q, YcCarSpec)
-            rows = q.order_by(YcCarSpec.id.desc()).offset(offset).limit(size).all()
-            return {"task_id": task_id, "total": total, "data": [
-                {"id": r[0].id, "task_id": r[0].task_id, "series_name": r[1], "yc_car_id": r[0].yc_car_id,
-                 "name": r[0].name, "guide_price": r[0].guide_price, "is_active": r[0].is_active}
-                for r in rows
-            ]}
-        elif tab == "dealer":
-            total = _apply_task_filter(db.query(func.count(YcDealer.id)), YcDealer).scalar() or 0
-            q = _apply_task_filter(db.query(YcDealer), YcDealer)
-            rows = q.order_by(YcDealer.id.desc()).offset(offset).limit(size).all()
-            return {"task_id": task_id, "total": total, "data": [
-                {"id": r.id, "task_id": r.task_id, "yc_dealer_id": r.yc_dealer_id, "name": r.name,
-                 "city": r.city, "province": r.province, "dealer_type": r.dealer_type}
-                for r in rows
-            ]}
-        else:  # price（已删除）
-            return {"task_id": task_id, "total": 0, "data": []}
+    if tab == "spec":
+        q = db.query(OriginSpec, CarSeries.name).outerjoin(CarSeries, OriginSpec.series_id == CarSeries.id)\
+            .filter(OriginSpec.platform == platform)
+        q = _apply_task_filter(q, OriginSpec)
+        total = _apply_task_filter(
+            db.query(func.count(OriginSpec.id)).filter(OriginSpec.platform == platform), OriginSpec
+        ).scalar() or 0
+        rows = q.order_by(OriginSpec.id.desc()).offset(offset).limit(size).all()
+        return {"task_id": task_id, "total": total, "data": [
+            {"id": r[0].id, "task_id": r[0].task_id, "series_name": r[1],
+             "platform_spec_id": r[0].platform_spec_id,
+             "name": r[0].name, "guide_price": r[0].guide_price, "is_active": r[0].is_active}
+            for r in rows
+        ]}
+    elif tab == "dealer":
+        q = _apply_task_filter(
+            db.query(OriginDealer).filter(OriginDealer.platform == platform), OriginDealer
+        )
+        total = _apply_task_filter(
+            db.query(func.count(OriginDealer.id)).filter(OriginDealer.platform == platform), OriginDealer
+        ).scalar() or 0
+        rows = q.order_by(OriginDealer.id.desc()).offset(offset).limit(size).all()
+        return {"task_id": task_id, "total": total, "data": [
+            {"id": r.id, "task_id": r.task_id, "platform_dealer_id": r.platform_dealer_id,
+             "name": r.name, "city": r.city, "province": r.province, "dealer_type": r.dealer_type}
+            for r in rows
+        ]}
+    elif tab == "price":
+        q = _apply_task_filter(
+            db.query(OriginPrice).filter(OriginPrice.platform == platform), OriginPrice
+        )
+        total = _apply_task_filter(
+            db.query(func.count(OriginPrice.id)).filter(OriginPrice.platform == platform), OriginPrice
+        ).scalar() or 0
+        rows = q.order_by(OriginPrice.id.desc()).offset(offset).limit(size).all()
+        return {"task_id": task_id, "total": total, "data": [
+            {"id": r.id, "task_id": r.task_id, "platform_dealer_id": r.platform_dealer_id,
+             "platform_spec_id": r.platform_spec_id, "spec_name": r.spec_name,
+             "dealer_price": r.dealer_price, "guide_price": r.guide_price, "discount": r.discount}
+            for r in rows
+        ]}
+    else:
+        return {"task_id": task_id, "total": 0, "data": []}
 
 
 @router.get("/stats/province")
@@ -1538,20 +1460,14 @@ def raw_task_list(db: Session = Depends(get_db)):
     task_ids = [t.id for t in tasks]
     tid_list = ",".join(str(tid) for tid in task_ids)
 
-    # 一条SQL统计所有任务的三平台spec+dealer总数
+    # 一条SQL统计所有任务的 origin 总数
     count_rows = db.execute(text(f"""
         SELECT task_id, SUM(cnt) AS total FROM (
-            SELECT task_id, COUNT(*) AS cnt FROM origin_ah_spec WHERE task_id IN ({tid_list}) GROUP BY task_id
+            SELECT task_id, COUNT(*) AS cnt FROM origin_spec WHERE task_id IN ({tid_list}) GROUP BY task_id
             UNION ALL
-            SELECT task_id, COUNT(*) FROM origin_ah_dealer WHERE task_id IN ({tid_list}) GROUP BY task_id
+            SELECT task_id, COUNT(*) FROM origin_dealer WHERE task_id IN ({tid_list}) GROUP BY task_id
             UNION ALL
-            SELECT task_id, COUNT(*) FROM origin_dcd_spec WHERE task_id IN ({tid_list}) GROUP BY task_id
-            UNION ALL
-            SELECT task_id, COUNT(*) FROM origin_dcd_dealer WHERE task_id IN ({tid_list}) GROUP BY task_id
-            UNION ALL
-            SELECT task_id, COUNT(*) FROM origin_yc_spec WHERE task_id IN ({tid_list}) GROUP BY task_id
-            UNION ALL
-            SELECT task_id, COUNT(*) FROM origin_yc_dealer WHERE task_id IN ({tid_list}) GROUP BY task_id
+            SELECT task_id, COUNT(*) FROM origin_price WHERE task_id IN ({tid_list}) GROUP BY task_id
         ) t GROUP BY task_id
     """)).fetchall()
     count_map = {int(r[0]): int(r[1]) for r in count_rows}
@@ -1594,25 +1510,13 @@ def raw_summary(task_id: int = None, db: Session = Depends(get_db)):
     all_task_ids.extend([rid for rid in recent_ids if rid not in all_task_ids])
     tid_list = ",".join(str(t) for t in all_task_ids)
 
-    # 批量count: 6个表 × N个task_id，一次性查完
+    # 批量count: origin_spec + origin_dealer 按 platform 分组，一次性查完
     count_sql = f"""
-        SELECT 'ah_spec' AS tbl, task_id, COUNT(*) AS cnt, COUNT(DISTINCT series_id) AS dim1, 0 AS dim2
-        FROM origin_ah_spec WHERE task_id IN ({tid_list}) GROUP BY task_id
+        SELECT CONCAT(platform, '_spec') AS tbl, task_id, COUNT(*) AS cnt, COUNT(DISTINCT series_id) AS dim1, 0 AS dim2
+        FROM origin_spec WHERE task_id IN ({tid_list}) GROUP BY platform, task_id
         UNION ALL
-        SELECT 'ah_dealer', task_id, COUNT(*), COUNT(DISTINCT city), 0
-        FROM origin_ah_dealer WHERE task_id IN ({tid_list}) GROUP BY task_id
-        UNION ALL
-        SELECT 'dcd_spec', task_id, COUNT(*), COUNT(DISTINCT series_id), 0
-        FROM origin_dcd_spec WHERE task_id IN ({tid_list}) GROUP BY task_id
-        UNION ALL
-        SELECT 'dcd_dealer', task_id, COUNT(*), COUNT(DISTINCT city), 0
-        FROM origin_dcd_dealer WHERE task_id IN ({tid_list}) GROUP BY task_id
-        UNION ALL
-        SELECT 'yc_spec', task_id, COUNT(*), COUNT(DISTINCT series_id), 0
-        FROM origin_yc_spec WHERE task_id IN ({tid_list}) GROUP BY task_id
-        UNION ALL
-        SELECT 'yc_dealer', task_id, COUNT(*), COUNT(DISTINCT city), 0
-        FROM origin_yc_dealer WHERE task_id IN ({tid_list}) GROUP BY task_id
+        SELECT CONCAT(platform, '_dealer'), task_id, COUNT(*), COUNT(DISTINCT city), 0
+        FROM origin_dealer WHERE task_id IN ({tid_list}) GROUP BY platform, task_id
     """
     count_rows = db.execute(text(count_sql)).fetchall()
     # {(tbl, task_id): (count, dim1, dim2)}
@@ -1620,36 +1524,36 @@ def raw_summary(task_id: int = None, db: Session = Depends(get_db)):
     for r in count_rows:
         count_map[(r[0], int(r[1]))] = (int(r[2]), int(r[3]), int(r[4]))
 
-    # matched_count（9次子查询合并为3条）
+    # matched_count: origin_spec/origin_dealer 的 platform_spec_id/platform_dealer_id 匹配到统一表
     matched_counts = {}
-    for pname, configs in [
-        ("autohome", [
-            ("spec", "origin_ah_spec", "ah_spec_id", "car_spec", "autohome_spec_id"),
-            ("dealer", "origin_ah_dealer", "ah_dealer_id", "dealer", "autohome_dealer_id"),
-        ]),
-        ("dongchedi", [
-            ("spec", "origin_dcd_spec", "dcd_car_id", "car_spec", "dongchedi_car_id"),
-            ("dealer", "origin_dcd_dealer", "dcd_dealer_id", "dealer", "dongchedi_dealer_id"),
-        ]),
-        ("yiche", [
-            ("spec", "origin_yc_spec", "yc_car_id", "car_spec", "yiche_car_id"),
-            ("dealer", "origin_yc_dealer", "yc_dealer_id", "dealer", "yiche_dealer_id"),
-        ]),
+    for pname, unified_spec_col, unified_dealer_col in [
+        ("autohome", "autohome_spec_id", "autohome_dealer_id"),
+        ("dongchedi", "dongchedi_car_id", "dongchedi_dealer_id"),
+        ("yiche", "yiche_car_id", "yiche_dealer_id"),
     ]:
-        for dtype, origin_tbl, origin_col, unified_tbl, unified_col in configs:
-            sql = f"""
-                SELECT COUNT(*) FROM {unified_tbl}
-                WHERE {unified_col} IN (
-                    SELECT {origin_col} FROM {origin_tbl} WHERE task_id = :tid
-                )
-            """
-            mc = db.execute(text(sql), {"tid": task_id}).scalar() or 0
-            matched_counts[(pname, dtype)] = mc
+        # spec matched
+        sql_spec = f"""
+            SELECT COUNT(*) FROM car_spec
+            WHERE {unified_spec_col} IN (
+                SELECT platform_spec_id FROM origin_spec WHERE task_id = :tid AND platform = :plat
+            )
+        """
+        mc_spec = db.execute(text(sql_spec), {"tid": task_id, "plat": pname}).scalar() or 0
+        matched_counts[(pname, "spec")] = mc_spec
+        # dealer matched
+        sql_dealer = f"""
+            SELECT COUNT(*) FROM dealer
+            WHERE {unified_dealer_col} IN (
+                SELECT platform_dealer_id FROM origin_dealer WHERE task_id = :tid AND platform = :plat
+            )
+        """
+        mc_dealer = db.execute(text(sql_dealer), {"tid": task_id, "plat": pname}).scalar() or 0
+        matched_counts[(pname, "dealer")] = mc_dealer
 
     TBL_KEY = {
-        "autohome": {"spec": "ah_spec", "dealer": "ah_dealer"},
-        "dongchedi": {"spec": "dcd_spec", "dealer": "dcd_dealer"},
-        "yiche": {"spec": "yc_spec", "dealer": "yc_dealer"},
+        "autohome": {"spec": "autohome_spec", "dealer": "autohome_dealer"},
+        "dongchedi": {"spec": "dongchedi_spec", "dealer": "dongchedi_dealer"},
+        "yiche": {"spec": "yiche_spec", "dealer": "yiche_dealer"},
     }
 
     result = {}
@@ -1685,14 +1589,10 @@ def origin_list(
     db: Session = Depends(get_db),
 ):
     """原始数据列表，支持多维过滤，返回匹配状态和关联名称"""
-    MODEL_MAP = {
-        ("autohome", "spec"): AhCarSpec, ("autohome", "dealer"): AhDealer,
-        ("dongchedi", "spec"): DcdCarSpec, ("dongchedi", "dealer"): DcdDealer,
-        ("yiche", "spec"): YcCarSpec, ("yiche", "dealer"): YcDealer,
-    }
-    model = MODEL_MAP.get((platform, type))
+    MODEL_MAP = {"spec": OriginSpec, "dealer": OriginDealer, "price": OriginPrice}
+    model = MODEL_MAP.get(type)
     if not model:
-        return {"error": "invalid platform/type"}
+        return {"error": "invalid type, must be spec/dealer/price"}
 
     if not task_id:
         if not crawl_date:
@@ -1705,12 +1605,9 @@ def origin_list(
             ).order_by(CrawlTask.id.desc()).first()
             task_id = task.id if task else 0
 
-    q = db.query(model).filter(model.task_id == task_id)
-    if city:
-        if hasattr(model, "city"):
-            q = q.filter(model.city == city)
-        elif hasattr(model, "city_name"):
-            q = q.filter(model.city_name == city)
+    q = db.query(model).filter(model.task_id == task_id, model.platform == platform)
+    if city and hasattr(model, "city"):
+        q = q.filter(model.city == city)
     if series_id and hasattr(model, "series_id"):
         q = q.filter(model.series_id == series_id)
     if search and hasattr(model, "name"):
@@ -1719,37 +1616,33 @@ def origin_list(
     total = q.count()
     rows = q.order_by(model.id.desc()).offset((page - 1) * size).limit(size).all()
 
-    # 预加载关联名称（车系、车型、经销商、城市）
+    # 预加载关联名称（车系）
     series_ids = list(set(getattr(r, "series_id", None) for r in rows if getattr(r, "series_id", None)))
     series_map = {}
     if series_ids:
         for s in db.query(CarSeries).filter(CarSeries.id.in_(series_ids)).all():
             series_map[s.id] = s.name
 
-    # 批量预加载 matched ID（替代逐行 N+1 查询）
+    # 批量预加载 matched ID
     UNIFIED_SPEC_FIELD = {"autohome": "autohome_spec_id", "dongchedi": "dongchedi_car_id", "yiche": "yiche_car_id"}
     UNIFIED_DEALER_FIELD = {"autohome": "autohome_dealer_id", "dongchedi": "dongchedi_dealer_id", "yiche": "yiche_dealer_id"}
-    PLAT_SPEC_ID = {"autohome": "ah_spec_id", "dongchedi": "dcd_car_id", "yiche": "yc_car_id"}
-    PLAT_DEALER_ID = {"autohome": "ah_dealer_id", "dongchedi": "dcd_dealer_id", "yiche": "yc_dealer_id"}
 
     matched_spec_map = {}
-    spec_pid_field = PLAT_SPEC_ID.get(platform)
     unified_spec_field = UNIFIED_SPEC_FIELD.get(platform)
-    if spec_pid_field and unified_spec_field:
-        spec_pids = list(set(getattr(r, spec_pid_field, None) for r in rows if getattr(r, spec_pid_field, None)))
+    if type == "spec" and unified_spec_field:
+        spec_pids = list(set(r.platform_spec_id for r in rows if r.platform_spec_id))
         if spec_pids:
             unified_col = getattr(CarSpec, unified_spec_field)
             for s in db.query(CarSpec.id, unified_col).filter(unified_col.in_(spec_pids)).all():
                 matched_spec_map[s[1]] = s[0]
 
     matched_dealer_map = {}
-    dealer_pid_field = PLAT_DEALER_ID.get(platform)
     unified_dealer_field = UNIFIED_DEALER_FIELD.get(platform)
-    if dealer_pid_field and unified_dealer_field:
-        dealer_pids = list(set(getattr(r, dealer_pid_field, None) for r in rows if getattr(r, dealer_pid_field, None)))
+    if type == "dealer" and unified_dealer_field:
+        dealer_pids = list(set(r.platform_dealer_id for r in rows if r.platform_dealer_id))
         if dealer_pids:
             unified_col = getattr(Dealer, unified_dealer_field)
-            for d in db.query(Dealer.id, unified_col).filter(unified_col.in_([str(p) for p in dealer_pids])).all():
+            for d in db.query(Dealer.id, unified_col).filter(unified_col.in_(dealer_pids)).all():
                 matched_dealer_map[d[1]] = d[0]
 
     items = []
@@ -1759,11 +1652,11 @@ def origin_list(
             if hasattr(v, 'isoformat'):
                 d[k] = str(v)
         d["series_name"] = series_map.get(d.get("series_id"), "")
-        # 批量查找的 matched ID
-        pid_spec = getattr(row, spec_pid_field, None) if spec_pid_field else None
-        pid_dealer = getattr(row, dealer_pid_field, None) if dealer_pid_field else None
-        d["matched_spec_id"] = matched_spec_map.get(pid_spec) if pid_spec else None
-        d["matched_dealer_id"] = matched_dealer_map.get(str(pid_dealer)) if pid_dealer else None
+        # matched ID
+        if type == "spec":
+            d["matched_spec_id"] = matched_spec_map.get(row.platform_spec_id)
+        elif type == "dealer":
+            d["matched_dealer_id"] = matched_dealer_map.get(row.platform_dealer_id)
         items.append(d)
 
     if matched == "true":
@@ -1874,3 +1767,124 @@ def price_cross_platform(spec_id: int, city: str, db: Session = Depends(get_db))
         .filter(DealerPrice.spec_id == spec_id, DealerPrice.crawl_date == latest, Dealer.city == city).all()
     return [{"source": dp.source, "dealer_name": dn, "price": dp.dealer_price, "crawl_date": str(dp.crawl_date)}
             for dp, dn in rows]
+
+
+# ========== 车型合并 ==========
+
+@router.post("/specs/merge")
+def merge_specs(body: dict, db: Session = Depends(get_db)):
+    """车型合并：将多个 car_spec 合并为一个，三平台ID归拢"""
+    spec_ids = body.get("spec_ids", [])
+    keep_name = body.get("keep_name", "")
+    if len(spec_ids) < 2:
+        return {"ok": False, "msg": "至少选择2个车型"}
+
+    specs = db.query(CarSpec).filter(CarSpec.id.in_(spec_ids)).all()
+    if len(specs) < 2:
+        return {"ok": False, "msg": "未找到足够的车型记录"}
+
+    keep = specs[0]
+    if keep_name:
+        keep.name = keep_name
+    keep.match_status = "manual"
+
+    for s in specs[1:]:
+        if s.autohome_spec_id and not keep.autohome_spec_id:
+            keep.autohome_spec_id = s.autohome_spec_id
+        if s.dongchedi_car_id and not keep.dongchedi_car_id:
+            keep.dongchedi_car_id = s.dongchedi_car_id
+        if s.yiche_car_id and not keep.yiche_car_id:
+            keep.yiche_car_id = s.yiche_car_id
+        if s.guide_price and not keep.guide_price:
+            keep.guide_price = s.guide_price
+        db.query(DealerPrice).filter(DealerPrice.spec_id == s.id).update(
+            {"spec_id": keep.id}, synchronize_session=False
+        )
+        db.delete(s)
+
+    db.commit()
+    return {"ok": True, "msg": f"已合并 {len(specs)} 个车型", "keep_id": keep.id}
+
+
+# ========== 报价重新同步 ==========
+
+@router.post("/prices/resync")
+async def resync_prices(body: dict):
+    """重新同步某个任务的报价（修正映射后使用）"""
+    task_id = body.get("task_id")
+    if not task_id:
+        return {"ok": False, "msg": "缺少 task_id"}
+    from app.scrapers.sync import sync_prices
+    stats = sync_prices(SessionLocal, task_id)
+    return {"ok": True, "stats": stats}
+
+
+# ========== 原始数据查询（新接口） ==========
+
+@router.get("/origin/specs")
+def list_origin_specs(
+    task_id: int = None, platform: str = None,
+    crawl_date: str = None, series_id: int = None,
+    page: int = 1, size: int = 50,
+    db: Session = Depends(get_db),
+):
+    q = db.query(OriginSpec)
+    if task_id: q = q.filter(OriginSpec.task_id == task_id)
+    if platform: q = q.filter(OriginSpec.platform == platform)
+    if crawl_date: q = q.filter(OriginSpec.crawl_date == crawl_date)
+    if series_id: q = q.filter(OriginSpec.series_id == series_id)
+    total = q.count()
+    rows = q.order_by(OriginSpec.id.desc()).offset((page-1)*size).limit(size).all()
+    return {"total": total, "items": [
+        {"id": r.id, "task_id": r.task_id, "crawl_date": str(r.crawl_date),
+         "platform": r.platform, "series_id": r.series_id,
+         "platform_spec_id": r.platform_spec_id, "name": r.name,
+         "guide_price": r.guide_price, "is_active": r.is_active}
+        for r in rows
+    ]}
+
+
+@router.get("/origin/dealers")
+def list_origin_dealers(
+    task_id: int = None, platform: str = None,
+    crawl_date: str = None, city: str = None,
+    page: int = 1, size: int = 50,
+    db: Session = Depends(get_db),
+):
+    q = db.query(OriginDealer)
+    if task_id: q = q.filter(OriginDealer.task_id == task_id)
+    if platform: q = q.filter(OriginDealer.platform == platform)
+    if crawl_date: q = q.filter(OriginDealer.crawl_date == crawl_date)
+    if city: q = q.filter(OriginDealer.city == city)
+    total = q.count()
+    rows = q.order_by(OriginDealer.id.desc()).offset((page-1)*size).limit(size).all()
+    return {"total": total, "items": [
+        {"id": r.id, "task_id": r.task_id, "crawl_date": str(r.crawl_date),
+         "platform": r.platform, "platform_dealer_id": r.platform_dealer_id,
+         "name": r.name, "city": r.city, "province": r.province}
+        for r in rows
+    ]}
+
+
+@router.get("/origin/prices")
+def list_origin_prices(
+    task_id: int = None, platform: str = None,
+    crawl_date: str = None, series_id: int = None,
+    page: int = 1, size: int = 50,
+    db: Session = Depends(get_db),
+):
+    q = db.query(OriginPrice)
+    if task_id: q = q.filter(OriginPrice.task_id == task_id)
+    if platform: q = q.filter(OriginPrice.platform == platform)
+    if crawl_date: q = q.filter(OriginPrice.crawl_date == crawl_date)
+    if series_id: q = q.filter(OriginPrice.series_id == series_id)
+    total = q.count()
+    rows = q.order_by(OriginPrice.id.desc()).offset((page-1)*size).limit(size).all()
+    return {"total": total, "items": [
+        {"id": r.id, "task_id": r.task_id, "crawl_date": str(r.crawl_date),
+         "platform": r.platform, "series_id": r.series_id,
+         "platform_dealer_id": r.platform_dealer_id,
+         "spec_name": r.spec_name, "dealer_price": r.dealer_price,
+         "guide_price": r.guide_price, "discount": r.discount}
+        for r in rows
+    ]}
