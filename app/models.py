@@ -55,11 +55,13 @@ class CarSpec(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     series_id = Column(Integer, nullable=False, comment="关联 car_series.id")
-    name = Column(String(200), nullable=False, comment="车型名称，如：2024款 轩逸 1.6L CVT 舒适版")
+    name = Column(String(200), nullable=False, comment="车型名称（首个入库平台的原始名称）")
     guide_price = Column(Float, comment="厂商指导价（万元）")
     autohome_spec_id = Column(Integer, comment="汽车之家车型specId")
     dongchedi_car_id = Column(Integer, comment="懂车帝车型car_id")
     yiche_car_id = Column(Integer, comment="易车网车型carId")
+    match_status = Column(String(20), default="auto",
+                          comment="匹配状态：auto/manual（人工合并后标记manual）")
     is_active = Column(Boolean, default=True, comment="是否启用")
     created_at = Column(DateTime, default=_cn_now)
 
@@ -108,7 +110,8 @@ class DealerPrice(Base):
     """经销商报价明细表"""
     __tablename__ = "dealer_price"
 
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    task_id = Column(Integer, nullable=False, default=0, comment="关联 crawl_task.id")
     crawl_date = Column(Date, nullable=False, comment="采集日期")
     dealer_id = Column(Integer, nullable=False, comment="关联 dealer.id")
     series_id = Column(Integer, nullable=False, comment="关联 car_series.id")
@@ -119,12 +122,11 @@ class DealerPrice(Base):
     discount = Column(Float, comment="优惠金额（万元）")
     price_level = Column(String(10), default="dealer",
                          comment="dealer=经销商报价 / reference=平台参考价")
-    raw_data = Column(Text, comment="原始 JSON 数据备份")
     created_at = Column(DateTime, default=_cn_now)
 
     __table_args__ = (
-        UniqueConstraint("crawl_date", "dealer_id", "series_id", "spec_id", "source",
-                         name="uk_daily_dealer_series_spec"),
+        UniqueConstraint("task_id", "dealer_id", "series_id", "spec_id", "source",
+                         name="uk_task_dealer_series_spec_source"),
         Index("ix_dp_crawl_date_source", "crawl_date", "source"),
         Index("ix_dp_series_id", "series_id"),
         Index("ix_dp_dealer_id", "dealer_id"),
@@ -156,129 +158,77 @@ class CrawlTask(Base):
     finished_at = Column(DateTime, nullable=True, comment="任务完成时间")
 
 
-# ========== Platform Layer: 汽车之家 ==========
+# ========== 快照层（只追加，platform 字段区分三平台） ==========
 
-class AhCarSpec(Base):
-    """汽车之家 - 平台车型表"""
-    __tablename__ = "origin_ah_spec"
+class OriginSpec(Base):
+    """平台车型快照 - 每次采集纯追加，保留完整历史"""
+    __tablename__ = "origin_spec"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    task_id = Column(Integer, nullable=False, comment="关联 crawl_task.id")
+    crawl_date = Column(Date, nullable=False, comment="采集日期")
+    platform = Column(String(20), nullable=False, comment="autohome/dongchedi/yiche")
     series_id = Column(Integer, nullable=False, comment="关联 car_series.id")
-    ah_spec_id = Column(Integer, nullable=False, comment="汽车之家 specId")
-    name = Column(String(200), comment="车型名称")
+    platform_spec_id = Column(String(50), nullable=False, comment="平台车型ID")
+    name = Column(String(200), comment="平台原始车型名称")
     guide_price = Column(Float, comment="指导价（万元）")
-    is_active = Column(Boolean, default=True, comment="在售状态")
-    task_id = Column(Integer, comment="最近采集任务ID")
-    updated_at = Column(DateTime, default=_cn_now, onupdate=_cn_now)
+    is_active = Column(Boolean, default=True, comment="平台上是否在售")
+    created_at = Column(DateTime, default=_cn_now)
 
     __table_args__ = (
-        UniqueConstraint("task_id", "ah_spec_id", name="uk_origin_ah_spec_task"),
-        Index("ix_origin_ah_spec_series", "series_id"),
+        Index("ix_os_task_platform_specid", "task_id", "platform", "platform_spec_id"),
+        Index("ix_os_crawl_platform", "crawl_date", "platform"),
+        Index("ix_os_series", "series_id"),
     )
 
 
-class AhDealer(Base):
-    """汽车之家 - 平台经销商表"""
-    __tablename__ = "origin_ah_dealer"
+class OriginDealer(Base):
+    """平台经销商快照 - 每次采集纯追加"""
+    __tablename__ = "origin_dealer"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    ah_dealer_id = Column(Integer, nullable=False, comment="汽车之家 dealerId")
-    name = Column(String(200), comment="经销商名称")
-    short_name = Column(String(100), comment="核心商号")
-    province = Column(String(50), comment="省份")
-    city = Column(String(50), comment="城市")
-    dealer_type = Column(String(20), comment="类型（4S店等）")
-    address = Column(String(500), comment="经销商地址")
-    task_id = Column(Integer, comment="最近采集任务ID")
-    updated_at = Column(DateTime, default=_cn_now, onupdate=_cn_now)
-
-    __table_args__ = (
-        UniqueConstraint("task_id", "ah_dealer_id", name="uk_origin_ah_dealer_task"),
-        Index("ix_origin_ah_dealer_city", "city"),
-    )
-
-
-# ========== Platform Layer: 懂车帝 ==========
-
-class DcdCarSpec(Base):
-    """懂车帝 - 平台车型表"""
-    __tablename__ = "origin_dcd_spec"
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    series_id = Column(Integer, nullable=False, comment="关联 car_series.id")
-    dcd_car_id = Column(Integer, nullable=False, comment="懂车帝 car_id")
-    name = Column(String(200), comment="车型名称")
-    guide_price = Column(Float, comment="指导价（万元）")
-    is_active = Column(Boolean, default=True, comment="在售状态")
-    task_id = Column(Integer, comment="最近采集任务ID")
-    updated_at = Column(DateTime, default=_cn_now, onupdate=_cn_now)
-
-    __table_args__ = (
-        UniqueConstraint("task_id", "dcd_car_id", name="uk_origin_dcd_spec_task"),
-        Index("ix_origin_dcd_spec_series", "series_id"),
-    )
-
-
-class DcdDealer(Base):
-    """懂车帝 - 平台经销商表"""
-    __tablename__ = "origin_dcd_dealer"
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    dcd_dealer_id = Column(String(50), nullable=False, comment="懂车帝 dealer_id")
-    name = Column(String(200), comment="经销商名称")
+    task_id = Column(Integer, nullable=False, comment="关联 crawl_task.id")
+    crawl_date = Column(Date, nullable=False, comment="采集日期")
+    platform = Column(String(20), nullable=False, comment="autohome/dongchedi/yiche")
+    platform_dealer_id = Column(String(50), nullable=False, comment="平台经销商ID")
+    name = Column(String(200), comment="平台原始经销商名称")
     short_name = Column(String(100), comment="核心商号")
     province = Column(String(50), comment="省份")
     city = Column(String(50), comment="城市")
     dealer_type = Column(String(20), comment="类型")
-    address = Column(String(500), comment="经销商地址")
-    task_id = Column(Integer, comment="最近采集任务ID")
-    updated_at = Column(DateTime, default=_cn_now, onupdate=_cn_now)
+    address = Column(String(500), comment="地址")
+    created_at = Column(DateTime, default=_cn_now)
 
     __table_args__ = (
-        UniqueConstraint("task_id", "dcd_dealer_id", name="uk_origin_dcd_dealer_task"),
-        Index("ix_origin_dcd_dealer_city", "city"),
+        Index("ix_od_task_platform_dealerid", "task_id", "platform", "platform_dealer_id"),
+        Index("ix_od_crawl_platform", "crawl_date", "platform"),
+        Index("ix_od_city", "city"),
     )
 
 
-# ========== Platform Layer: 易车网 ==========
+class OriginPrice(Base):
+    """平台报价快照 - 每次采集纯追加"""
+    __tablename__ = "origin_price"
 
-class YcCarSpec(Base):
-    """易车网 - 平台车型表"""
-    __tablename__ = "origin_yc_spec"
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    task_id = Column(Integer, nullable=False, comment="关联 crawl_task.id")
+    crawl_date = Column(Date, nullable=False, comment="采集日期")
+    platform = Column(String(20), nullable=False, comment="autohome/dongchedi/yiche")
     series_id = Column(Integer, nullable=False, comment="关联 car_series.id")
-    yc_car_id = Column(Integer, nullable=False, comment="易车网 carId")
-    name = Column(String(200), comment="车型名称")
+    platform_dealer_id = Column(String(50), nullable=False, comment="平台经销商ID")
+    platform_spec_id = Column(String(50), comment="平台车型ID")
+    spec_name = Column(String(200), comment="平台原始车型名称")
+    dealer_price = Column(Float, comment="经销商报价（万元）")
     guide_price = Column(Float, comment="指导价（万元）")
-    is_active = Column(Boolean, default=True, comment="在售状态")
-    task_id = Column(Integer, comment="最近采集任务ID")
-    updated_at = Column(DateTime, default=_cn_now, onupdate=_cn_now)
+    discount = Column(Float, comment="优惠金额（万元）")
+    raw_data = Column(Text, comment="原始 JSON")
+    created_at = Column(DateTime, default=_cn_now)
 
     __table_args__ = (
-        UniqueConstraint("task_id", "yc_car_id", name="uk_origin_yc_spec_task"),
-        Index("ix_origin_yc_spec_series", "series_id"),
-    )
-
-
-class YcDealer(Base):
-    """易车网 - 平台经销商表"""
-    __tablename__ = "origin_yc_dealer"
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    yc_dealer_id = Column(String(50), nullable=False, comment="易车网 dealer_id")
-    name = Column(String(200), comment="经销商名称")
-    short_name = Column(String(100), comment="核心商号")
-    province = Column(String(50), comment="省份")
-    city = Column(String(50), comment="城市")
-    dealer_type = Column(String(20), comment="类型")
-    address = Column(String(500), comment="经销商地址")
-    task_id = Column(Integer, comment="最近采集任务ID")
-    updated_at = Column(DateTime, default=_cn_now, onupdate=_cn_now)
-
-    __table_args__ = (
-        UniqueConstraint("task_id", "yc_dealer_id", name="uk_origin_yc_dealer_task"),
-        Index("ix_origin_yc_dealer_city", "city"),
+        Index("ix_op_task_platform", "task_id", "platform"),
+        Index("ix_op_crawl_platform", "crawl_date", "platform"),
+        Index("ix_op_platform_dealer", "platform_dealer_id"),
+        Index("ix_op_series", "series_id"),
     )
 
 
