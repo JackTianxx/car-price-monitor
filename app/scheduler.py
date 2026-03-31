@@ -12,7 +12,7 @@ from apscheduler.triggers.cron import CronTrigger
 
 from app.database import SessionLocal
 from app.models import CrawlTask
-from app.orchestrator import run_collect
+from app.orchestrator import run_specs, run_dealers, run_prices
 
 logger = logging.getLogger(__name__)
 
@@ -29,28 +29,55 @@ schedule_config = {
 
 
 async def scheduled_full_crawl():
-    """定时触发的全量采集任务"""
+    """定时触发的全量采集任务：specs → dealers → prices"""
     logger.info("[定时任务] 开始每日全量采集")
     schedule_config["last_trigger"] = datetime.now(_CN_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
+    sources = ["autohome", "dongchedi", "yiche"]
+
+    # Phase 1: specs
     db = SessionLocal()
     try:
-        sources = ["autohome", "dongchedi", "yiche"]
-        task = CrawlTask(
-            series_name="全量",
-            source=",".join(sources),
-            scope="all",
-            task_type="collect",
-        )
-        db.add(task)
+        task1 = CrawlTask(series_name="全量", source=",".join(sources), scope="all", task_type="specs")
+        db.add(task1)
         db.commit()
-        db.refresh(task)
-        task_id = task.id
+        db.refresh(task1)
     finally:
         db.close()
+    try:
+        await run_specs(task1.id, SessionLocal, sources)
+    except Exception as e:
+        logger.error(f"[定时任务] specs 采集失败: {e}")
 
-    asyncio.create_task(run_collect(task_id, SessionLocal, sources))
-    logger.info(f"[定时任务] 已创建采集任务 task_id={task_id}")
+    # Phase 2: dealers
+    db = SessionLocal()
+    try:
+        task2 = CrawlTask(series_name="全量", source=",".join(sources), scope="all", task_type="dealers")
+        db.add(task2)
+        db.commit()
+        db.refresh(task2)
+    finally:
+        db.close()
+    try:
+        await run_dealers(task2.id, SessionLocal, sources)
+    except Exception as e:
+        logger.error(f"[定时任务] dealers 采集失败: {e}")
+
+    # Phase 3: prices
+    db = SessionLocal()
+    try:
+        task3 = CrawlTask(series_name="全量", source=",".join(sources), scope="all", task_type="prices")
+        db.add(task3)
+        db.commit()
+        db.refresh(task3)
+    finally:
+        db.close()
+    try:
+        await run_prices(task3.id, SessionLocal, sources)
+    except Exception as e:
+        logger.error(f"[定时任务] prices 采集失败: {e}")
+
+    logger.info("[定时任务] 每日全量采集完成")
 
 
 def init_scheduler():
