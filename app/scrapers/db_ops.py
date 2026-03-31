@@ -15,17 +15,29 @@ from datetime import date, timedelta
 from difflib import SequenceMatcher
 
 from sqlalchemy.orm import Session
-from sqlalchemy.dialects.mysql import insert as mysql_insert
 
 from app.models import (
-    AhCarSpec, AhDealer,
-    DcdCarSpec, DcdDealer,
-    YcCarSpec, YcDealer,
+    OriginSpec, OriginDealer, OriginPrice,
     ApiCallLog, DealerPrice,
 )
 from app.scrapers.base import _cn_now
 
 logger = logging.getLogger(__name__)
+
+
+# ========== 车型名称归一化（供 sync.py / upsert 使用） ==========
+
+def normalize_spec_name(name: str) -> str:
+    """归一化车型名称用于跨平台匹配
+    保留年款前缀（防止不同年款同名车型互相覆盖），
+    去除平台差异噪音（变速箱代号、"智能电混"修饰词、大小写差异）
+    """
+    n = re.sub(r'智能电混', '', name)         # DCD 独有前缀
+    n = re.sub(r'(?:[A-Z]-)?CVT', '', n, flags=re.IGNORECASE)  # 变速箱: CVT/S-CVT/E-CVT
+    n = re.sub(r'\s+', '', n)                 # 折叠空白
+    n = n.replace('版', '款')                  # 统一款/版
+    n = n.lower()                              # 统一大小写（Plus vs PLUS）
+    return n.strip()
 
 
 # ========== 经销商名称处理（供 sync.py 使用） ==========
@@ -122,189 +134,45 @@ def fuzzy_match_dealer(
     return best_id
 
 
-# ========== 汽车之家平台表 upsert ==========
+# ========== 快照层写入（纯 INSERT，不 upsert） ==========
 
-def upsert_ah_spec(db: Session, series_id: int, task_id: int,
-                   ah_spec_id: int, name: str, guide_price: float = None):
-    stmt = mysql_insert(AhCarSpec).values(
-        series_id=series_id, ah_spec_id=ah_spec_id,
-        name=name, guide_price=guide_price,
-        is_active=True, task_id=task_id,
-    )
-    stmt = stmt.on_duplicate_key_update(
-        name=stmt.inserted.name,
-        guide_price=stmt.inserted.guide_price,
-        is_active=True,
-        task_id=stmt.inserted.task_id,
-        updated_at=_cn_now(),
-    )
-    db.execute(stmt)
+def insert_origin_spec(db: Session, task_id: int, crawl_date, platform: str,
+                       series_id: int, platform_spec_id, name: str,
+                       guide_price: float = None, is_active: bool = True):
+    db.add(OriginSpec(
+        task_id=task_id, crawl_date=crawl_date, platform=platform,
+        series_id=series_id, platform_spec_id=str(platform_spec_id),
+        name=name, guide_price=guide_price, is_active=is_active,
+    ))
 
 
-def deactivate_ah_missing(db: Session, series_id: int, active_ids: list[int]):
-    """将不在 active_ids 中的汽车之家车型标为下线"""
-    q = db.query(AhCarSpec).filter(
-        AhCarSpec.series_id == series_id,
-        AhCarSpec.is_active == True,
-    )
-    if active_ids:
-        q = q.filter(AhCarSpec.ah_spec_id.notin_(active_ids))
-    for spec in q.all():
-        spec.is_active = False
+def insert_origin_dealer(db: Session, task_id: int, crawl_date, platform: str,
+                         platform_dealer_id, name: str, short_name: str,
+                         province: str, city: str, dealer_type: str = "4S店",
+                         address: str = ""):
+    db.add(OriginDealer(
+        task_id=task_id, crawl_date=crawl_date, platform=platform,
+        platform_dealer_id=str(platform_dealer_id),
+        name=name, short_name=short_name,
+        province=province or "", city=city or "",
+        dealer_type=dealer_type, address=address or "",
+    ))
 
 
-def upsert_ah_dealer(db: Session, task_id: int,
-                     ah_dealer_id: int, name: str,
-                     province: str, city: str, dealer_type: str = "4S店",
-                     address: str = ""):
-    short = extract_short_name(name)
-    stmt = mysql_insert(AhDealer).values(
-        ah_dealer_id=ah_dealer_id, name=name, short_name=short,
-        province=province, city=city, dealer_type=dealer_type,
-        address=address, task_id=task_id,
-    )
-    stmt = stmt.on_duplicate_key_update(
-        name=stmt.inserted.name,
-        short_name=stmt.inserted.short_name,
-        province=stmt.inserted.province,
-        city=stmt.inserted.city,
-        address=stmt.inserted.address,
-        task_id=stmt.inserted.task_id,
-        updated_at=_cn_now(),
-    )
-    db.execute(stmt)
-
-
-# ========== 懂车帝平台表 upsert ==========
-
-def upsert_dcd_spec(db: Session, series_id: int, task_id: int,
-                    dcd_car_id: int, name: str, guide_price: float = None):
-    stmt = mysql_insert(DcdCarSpec).values(
-        series_id=series_id, dcd_car_id=dcd_car_id,
-        name=name, guide_price=guide_price,
-        is_active=True, task_id=task_id,
-    )
-    stmt = stmt.on_duplicate_key_update(
-        name=stmt.inserted.name,
-        guide_price=stmt.inserted.guide_price,
-        is_active=True,
-        task_id=stmt.inserted.task_id,
-        updated_at=_cn_now(),
-    )
-    db.execute(stmt)
-
-
-def deactivate_dcd_missing(db: Session, series_id: int, active_ids: list[int]):
-    q = db.query(DcdCarSpec).filter(
-        DcdCarSpec.series_id == series_id,
-        DcdCarSpec.is_active == True,
-    )
-    if active_ids:
-        q = q.filter(DcdCarSpec.dcd_car_id.notin_(active_ids))
-    for spec in q.all():
-        spec.is_active = False
-
-
-def upsert_dcd_dealer(db: Session, task_id: int,
-                      dcd_dealer_id: str, name: str,
-                      province: str, city: str, dealer_type: str = "4S店",
-                      address: str = ""):
-    short = extract_short_name(name)
-    stmt = mysql_insert(DcdDealer).values(
-        dcd_dealer_id=dcd_dealer_id, name=name, short_name=short,
-        province=province, city=city, dealer_type=dealer_type,
-        address=address, task_id=task_id,
-    )
-    # 现在从 address 解析城市，数据更可靠，允许更新
-    stmt = stmt.on_duplicate_key_update(
-        name=stmt.inserted.name,
-        short_name=stmt.inserted.short_name,
-        province=stmt.inserted.province,
-        city=stmt.inserted.city,
-        address=stmt.inserted.address,
-        task_id=stmt.inserted.task_id,
-        updated_at=_cn_now(),
-    )
-    db.execute(stmt)
-
-
-# ========== 易车网平台表 upsert ==========
-
-def upsert_yc_spec(db: Session, series_id: int, task_id: int,
-                   yc_car_id: int, name: str, guide_price: float = None):
-    stmt = mysql_insert(YcCarSpec).values(
-        series_id=series_id, yc_car_id=yc_car_id,
-        name=name, guide_price=guide_price,
-        is_active=True, task_id=task_id,
-    )
-    stmt = stmt.on_duplicate_key_update(
-        name=stmt.inserted.name,
-        guide_price=stmt.inserted.guide_price,
-        is_active=True,
-        task_id=stmt.inserted.task_id,
-        updated_at=_cn_now(),
-    )
-    db.execute(stmt)
-
-
-def deactivate_yc_missing(db: Session, series_id: int, active_ids: list[int]):
-    q = db.query(YcCarSpec).filter(
-        YcCarSpec.series_id == series_id,
-        YcCarSpec.is_active == True,
-    )
-    if active_ids:
-        q = q.filter(YcCarSpec.yc_car_id.notin_(active_ids))
-    for spec in q.all():
-        spec.is_active = False
-
-
-def upsert_yc_dealer(db: Session, task_id: int,
-                     yc_dealer_id: str, name: str,
-                     province: str, city: str, dealer_type: str = "4S店",
-                     address: str = ""):
-    short = extract_short_name(name)
-    values = dict(
-        yc_dealer_id=yc_dealer_id, name=name, short_name=short,
-        province=province, city=city, dealer_type=dealer_type, task_id=task_id,
-    )
-    if address:
-        values["address"] = address
-    stmt = mysql_insert(YcDealer).values(**values)
-    # province/city 只在 INSERT 时写入，UPDATE 时不覆盖
-    update_dict = dict(
-        name=stmt.inserted.name,
-        short_name=stmt.inserted.short_name,
-        task_id=stmt.inserted.task_id,
-        updated_at=_cn_now(),
-    )
-    if address:
-        update_dict["address"] = stmt.inserted.address
-    stmt = stmt.on_duplicate_key_update(**update_dict)
-    db.execute(stmt)
-
-
-# ========== 统一报价表 upsert ==========
-
-def upsert_dealer_price(
-    db: Session, crawl_date, dealer_id: int, series_id: int,
-    spec_id: int, source: str, dealer_price: float,
-    guide_price: float = None, discount: float = None,
-):
-    """直写 dealer_price 表（prices 采集阶段使用）"""
-    effective_spec_id = spec_id if spec_id is not None else 0
-    stmt = mysql_insert(DealerPrice).values(
-        crawl_date=crawl_date, dealer_id=dealer_id,
-        series_id=series_id, spec_id=effective_spec_id,
-        source=source, dealer_price=dealer_price,
+def insert_origin_price(db: Session, task_id: int, crawl_date, platform: str,
+                        series_id: int, platform_dealer_id, platform_spec_id,
+                        spec_name: str, dealer_price_val: float,
+                        guide_price: float = None, discount: float = None,
+                        raw_data: str = None):
+    db.add(OriginPrice(
+        task_id=task_id, crawl_date=crawl_date, platform=platform,
+        series_id=series_id,
+        platform_dealer_id=str(platform_dealer_id),
+        platform_spec_id=str(platform_spec_id) if platform_spec_id else None,
+        spec_name=spec_name, dealer_price=dealer_price_val,
         guide_price=guide_price, discount=discount,
-        price_level="dealer",
-    )
-    stmt = stmt.on_duplicate_key_update(
-        dealer_price=stmt.inserted.dealer_price,
-        guide_price=stmt.inserted.guide_price,
-        discount=stmt.inserted.discount,
-    )
-    db.execute(stmt)
+        raw_data=raw_data,
+    ))
 
 
 # ========== API 调用日志（批量缓冲） ==========
@@ -432,26 +300,23 @@ def _write_log_batch(db_factory, batch: list[dict]):
 
 ORIGIN_RETENTION_DAYS = int(os.getenv("ORIGIN_RETENTION_DAYS", "60"))
 
-_ORIGIN_TABLES = [
-    AhCarSpec, AhDealer,
-    DcdCarSpec, DcdDealer,
-    YcCarSpec, YcDealer,
-]
-
 
 def cleanup_origin_tables(db_factory, retention_days: int = None) -> dict:
-    """清理超过 retention_days 天的 origin 数据，返回各表删除行数"""
+    """清理超过 retention_days 天的 origin 快照数据（按 crawl_date）"""
     days = retention_days if retention_days is not None else ORIGIN_RETENTION_DAYS
-    cutoff = _cn_now() - timedelta(days=days)
+    cutoff_date = (_cn_now() - timedelta(days=days)).date()
     stats = {}
     db = db_factory()
     try:
-        for model in _ORIGIN_TABLES:
+        for model in [OriginSpec, OriginDealer, OriginPrice]:
             table_name = model.__tablename__
-            deleted = db.query(model).filter(model.updated_at < cutoff).delete(synchronize_session=False)
+            deleted = db.query(model).filter(
+                model.crawl_date < cutoff_date
+            ).delete(synchronize_session=False)
             stats[table_name] = deleted
-        # 同时清理过期的 api_call_log
-        deleted_logs = db.query(ApiCallLog).filter(ApiCallLog.created_at < cutoff).delete(synchronize_session=False)
+        deleted_logs = db.query(ApiCallLog).filter(
+            ApiCallLog.created_at < _cn_now() - timedelta(days=days)
+        ).delete(synchronize_session=False)
         stats["api_call_log"] = deleted_logs
         db.commit()
         total = sum(stats.values())
