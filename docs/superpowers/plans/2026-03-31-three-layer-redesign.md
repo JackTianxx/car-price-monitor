@@ -181,6 +181,8 @@ git commit -m "refactor: ORM 模型重写 — 3个新origin表、改CarSpec/Deal
         "ALTER TABLE dealer_price ADD COLUMN task_id INT NOT NULL DEFAULT 0 COMMENT '关联 crawl_task.id' AFTER id",
         "ALTER TABLE dealer_price MODIFY COLUMN id BIGINT AUTO_INCREMENT",
         "ALTER TABLE dealer_price DROP COLUMN raw_data",
+        # 清理旧数据避免唯一约束冲突：历史数据 task_id 全为0，保留每个 (dealer_id, series_id, spec_id, source) 的最新一条
+        "DELETE dp1 FROM dealer_price dp1 INNER JOIN dealer_price dp2 ON dp1.dealer_id=dp2.dealer_id AND dp1.series_id=dp2.series_id AND dp1.spec_id=dp2.spec_id AND dp1.source=dp2.source AND dp1.task_id=dp2.task_id AND dp1.id < dp2.id",
         "ALTER TABLE dealer_price DROP INDEX uk_daily_dealer_series_spec",
         "ALTER TABLE dealer_price ADD UNIQUE INDEX uk_task_dealer_series_spec_source (task_id, dealer_id, series_id, spec_id, source)",
         # 删除旧 origin 表
@@ -242,8 +244,10 @@ from app.models import (
 - `upsert_yc_spec`
 - `deactivate_yc_missing`
 - `upsert_yc_dealer`
+- `upsert_dealer_price` — sync_prices 改用 bulk_save_objects，不再需要此函数
 
 删除对应的分隔注释（`# ========== 汽车之家平台表 upsert ==========` 等）。
+同时删除 `from sqlalchemy.dialects.mysql import insert as mysql_insert`（不再有 upsert 操作）。
 
 - [ ] **Step 3: 添加3个通用 insert_origin_* 函数**
 
@@ -409,7 +413,7 @@ def sync_specs(db_factory, task_id: int, series_ids: list[int]) -> dict:
             if not unified_field:
                 continue
 
-            # ① 平台ID精确匹配
+            # ① 平台ID精确匹配（所有记录都做，含 manual）
             target = db.query(CarSpec).filter(
                 CarSpec.series_id == o.series_id,
                 getattr(CarSpec, unified_field) == int(o.platform_spec_id),
@@ -419,20 +423,36 @@ def sync_specs(db_factory, task_id: int, series_ids: list[int]) -> dict:
                 stats["matched"] += 1
                 continue
 
-            # ② 模糊匹配（仅 auto 模式）
-            if True:  # 不限 match_status 做模糊搜索范围，但只更新 auto 的
-                candidates = db.query(CarSpec).filter(
-                    CarSpec.series_id == o.series_id,
-                    CarSpec.match_status != "manual",
-                ).all()
-                target = _match_spec_fuzzy(o.name, o.guide_price, candidates)
-                if target:
-                    setattr(target, unified_field, int(o.platform_spec_id))
-                    if o.guide_price and not target.guide_price:
-                        target.guide_price = o.guide_price
-                    target.is_active = True
-                    stats["matched"] += 1
-                    continue
+            # manual 记录：精确匹配未命中就跳过，不做模糊匹配也不新建
+            # （避免为已人工合并的车型创建重复记录）
+            existing_manual = db.query(CarSpec).filter(
+                CarSpec.series_id == o.series_id,
+                CarSpec.match_status == "manual",
+            ).all()
+            # 检查这个 origin 的平台ID是否属于某个 manual 记录的其他平台
+            # 如果是，说明这个 origin 已被人工归到某个 manual spec 下，跳过
+            skip = False
+            for m in existing_manual:
+                if _spec_already_covered(m, o.platform, o.platform_spec_id):
+                    skip = True
+                    break
+            if skip:
+                stats["matched"] += 1
+                continue
+
+            # ② 模糊匹配（仅 auto 记录作为候选）
+            candidates = db.query(CarSpec).filter(
+                CarSpec.series_id == o.series_id,
+                CarSpec.match_status != "manual",
+            ).all()
+            target = _match_spec_fuzzy(o.name, o.guide_price, candidates)
+            if target:
+                setattr(target, unified_field, int(o.platform_spec_id))
+                if o.guide_price and not target.guide_price:
+                    target.guide_price = o.guide_price
+                target.is_active = True
+                stats["matched"] += 1
+                continue
 
             # ③ 新建
             new_spec = CarSpec(
@@ -455,6 +475,14 @@ def sync_specs(db_factory, task_id: int, series_ids: list[int]) -> dict:
 
     logger.info(f"[sync_specs] task#{task_id}: matched={stats['matched']} created={stats['created']} total={stats['total']}")
     return stats
+
+
+def _spec_already_covered(spec: CarSpec, platform: str, platform_spec_id: str) -> bool:
+    """检查某个 manual car_spec 是否已包含该平台ID"""
+    field = PLATFORM_SPEC_FIELD.get(platform)
+    if not field:
+        return False
+    return str(getattr(spec, field, "")) == str(platform_spec_id)
 
 
 def _match_spec_fuzzy(name: str, guide_price: float, candidates: list[CarSpec]) -> CarSpec | None:
@@ -724,7 +752,13 @@ insert_origin_price(db, task_id=self.task_id, crawl_date=_cn_today(),
                     discount=discount, raw_data=json.dumps(raw_item, ensure_ascii=False))
 ```
 
-注意：fetch_prices 中需要把 dealer → dealer.autohome_dealer_id 作为 platform_dealer_id 传入，不再需要映射到 unified dealer_id/spec_id（这是 sync_prices 的工作）。
+**重要清理**：fetch_prices 的改动范围较大：
+- **保留**：从 Dealer 表查询遍历列表（仍按 unified dealer × series 维度请求 API）
+- **保留**：HTTP 请求和响应解析逻辑
+- **删除**：spec_id 到 unified car_spec.id 的映射逻辑（spec_map 构建和查找），这是 sync_prices 的工作
+- **删除**：所有 `upsert_dealer_price(...)` 调用
+- **新增**：`insert_origin_price(...)` 调用，platform_dealer_id 取 `dealer.autohome_dealer_id`，platform_spec_id 取 API 返回的原始 specId
+- **删除**：`from app.scrapers.db_ops import upsert_dealer_price` 的 import
 
 - [ ] **Step 2: 修改 dongchedi.py**
 
