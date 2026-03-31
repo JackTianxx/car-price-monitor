@@ -1,47 +1,107 @@
 """
-Sync 聚合模块 - 从 Platform Layer 读取数据，匹配聚合后写入 Unified Layer
+Sync 聚合模块 - 增量模式
 
-sync_specs(db_factory, series_ids)  → 跨平台车型匹配
-sync_dealers(db_factory)            → 跨平台经销商匹配
+sync_specs:   从 origin_spec 增量匹配到 car_spec（不推翻重建）
+sync_dealers: 从 origin_dealer 增量匹配到 dealer（不推翻重建）
+sync_prices:  从 origin_price 映射聚合到 dealer_price（按 task_id 幂等）
 """
-import re
 import logging
 from difflib import SequenceMatcher
 
 from sqlalchemy.orm import Session
+from sqlalchemy import delete as sa_delete
 
 from app.models import (
-    CarSpec, Dealer,
-    AhCarSpec, AhDealer,
-    DcdCarSpec, DcdDealer,
-    YcCarSpec, YcDealer,
+    CarSpec, Dealer, DealerPrice,
+    OriginSpec, OriginDealer, OriginPrice,
 )
-from app.scrapers.db_ops import fuzzy_match_dealer
+from app.scrapers.db_ops import normalize_spec_name, fuzzy_match_dealer, extract_short_name
 
 logger = logging.getLogger(__name__)
 
+# 平台 → unified 字段映射
+PLATFORM_SPEC_FIELD = {
+    "autohome": "autohome_spec_id",
+    "dongchedi": "dongchedi_car_id",
+    "yiche": "yiche_car_id",
+}
 
-# ========== Spec 名称归一化 ==========
-
-def _normalize_spec_name(name: str) -> str:
-    """归一化车型名称用于跨平台匹配"""
-    n = re.sub(r'\d{4}款\s*', '', name)  # 去年份
-    n = re.sub(r'\s+', '', n)            # 折叠空白
-    n = n.replace('版', '款')             # 统一款/版
-    return n.strip()
+PLATFORM_DEALER_FIELD = {
+    "autohome": ("autohome_dealer_id", "autohome_name"),
+    "dongchedi": ("dongchedi_dealer_id", "dongchedi_name"),
+    "yiche": ("yiche_dealer_id", "yiche_name"),
+}
 
 
 # ========== sync_specs ==========
 
-def sync_specs(db_factory, series_ids: list[int], task_id: int = None) -> dict:
-    """跨平台车型匹配，写入 unified car_spec。返回统计 {matched, created, total}
-    task_id: 只处理该任务的origin数据（None=全量，兼容旧调用）
+def sync_specs(db_factory, task_id: int, series_ids: list[int]) -> dict:
+    """增量车型匹配：从本次 origin_spec 快照补充 car_spec。
+    不清空已有映射，match_status='manual' 的只做平台ID精确匹配。
     """
     db: Session = db_factory()
     stats = {"matched": 0, "created": 0, "total": 0}
     try:
-        for sid in series_ids:
-            _sync_specs_for_series(db, sid, stats, task_id=task_id)
+        origins = db.query(OriginSpec).filter(
+            OriginSpec.task_id == task_id,
+            OriginSpec.series_id.in_(series_ids),
+        ).all()
+
+        for o in origins:
+            stats["total"] += 1
+            unified_field = PLATFORM_SPEC_FIELD.get(o.platform)
+            if not unified_field:
+                continue
+
+            # ① 平台ID精确匹配（所有记录都做，含 manual）
+            target = db.query(CarSpec).filter(
+                CarSpec.series_id == o.series_id,
+                getattr(CarSpec, unified_field) == int(o.platform_spec_id),
+            ).first()
+            if target:
+                target.is_active = True
+                stats["matched"] += 1
+                continue
+
+            # manual 记录保护：检查是否已被人工归到某个 manual spec
+            existing_manual = db.query(CarSpec).filter(
+                CarSpec.series_id == o.series_id,
+                CarSpec.match_status == "manual",
+            ).all()
+            skip = False
+            for m in existing_manual:
+                if _spec_already_covered(m, o.platform, o.platform_spec_id):
+                    skip = True
+                    break
+            if skip:
+                stats["matched"] += 1
+                continue
+
+            # ② 模糊匹配（仅 auto 记录作为候选）
+            candidates = db.query(CarSpec).filter(
+                CarSpec.series_id == o.series_id,
+                CarSpec.match_status != "manual",
+            ).all()
+            target = _match_spec_fuzzy(o.name, o.guide_price, candidates)
+            if target:
+                setattr(target, unified_field, int(o.platform_spec_id))
+                if o.guide_price and not target.guide_price:
+                    target.guide_price = o.guide_price
+                target.is_active = True
+                stats["matched"] += 1
+                continue
+
+            # ③ 新建
+            new_spec = CarSpec(
+                series_id=o.series_id, name=o.name,
+                guide_price=o.guide_price, is_active=True,
+                match_status="auto",
+            )
+            setattr(new_spec, unified_field, int(o.platform_spec_id))
+            db.add(new_spec)
+            db.flush()
+            stats["created"] += 1
+
         db.commit()
     except Exception as e:
         db.rollback()
@@ -49,284 +109,103 @@ def sync_specs(db_factory, series_ids: list[int], task_id: int = None) -> dict:
         raise
     finally:
         db.close()
-    logger.info(f"[sync_specs] 完成: matched={stats['matched']} created={stats['created']} total={stats['total']}")
+
+    logger.info(f"[sync_specs] task#{task_id}: matched={stats['matched']} created={stats['created']} total={stats['total']}")
     return stats
 
 
-def _sync_specs_for_series(db: Session, series_id: int, stats: dict, task_id: int = None):
-    """处理单个车系的 spec 同步"""
-    # 加载 unified 表已有记录
-    unified = db.query(CarSpec).filter(CarSpec.series_id == series_id).all()
-    unified_by_ah = {s.autohome_spec_id: s for s in unified if s.autohome_spec_id}
-    unified_by_dcd = {s.dongchedi_car_id: s for s in unified if s.dongchedi_car_id}
-    unified_by_yc = {s.yiche_car_id: s for s in unified if s.yiche_car_id}
-
-    # 预计算 normalized name → unified spec 映射
-    norm_map: dict[str, CarSpec] = {}
-    for s in unified:
-        nn = _normalize_spec_name(s.name)
-        if nn:
-            norm_map[nn] = s
-
-    # 处理汽车之家 specs
-    ah_q = db.query(AhCarSpec).filter(
-        AhCarSpec.series_id == series_id, AhCarSpec.is_active == True
-    )
-    if task_id:
-        ah_q = ah_q.filter(AhCarSpec.task_id == task_id)
-    ah_specs = ah_q.all()
-    for ah in ah_specs:
-        stats["total"] += 1
-        target = _match_spec(
-            ah.ah_spec_id, ah.name, ah.guide_price,
-            unified_by_ah, "autohome_spec_id",
-            norm_map, unified,
-        )
-        if target:
-            target.autohome_spec_id = ah.ah_spec_id
-            if ah.guide_price and not target.guide_price:
-                target.guide_price = ah.guide_price
-            target.is_active = True
-            stats["matched"] += 1
-        else:
-            new_spec = CarSpec(
-                series_id=series_id, name=ah.name,
-                guide_price=ah.guide_price,
-                autohome_spec_id=ah.ah_spec_id,
-                is_active=True,
-            )
-            db.add(new_spec)
-            db.flush()
-            unified.append(new_spec)
-            unified_by_ah[ah.ah_spec_id] = new_spec
-            nn = _normalize_spec_name(ah.name)
-            if nn:
-                norm_map[nn] = new_spec
-            stats["created"] += 1
-
-    # 处理懂车帝 specs
-    dcd_q = db.query(DcdCarSpec).filter(
-        DcdCarSpec.series_id == series_id, DcdCarSpec.is_active == True
-    )
-    if task_id:
-        dcd_q = dcd_q.filter(DcdCarSpec.task_id == task_id)
-    dcd_specs = dcd_q.all()
-    for dcd in dcd_specs:
-        stats["total"] += 1
-        target = _match_spec(
-            dcd.dcd_car_id, dcd.name, dcd.guide_price,
-            unified_by_dcd, "dongchedi_car_id",
-            norm_map, unified,
-        )
-        if target:
-            target.dongchedi_car_id = dcd.dcd_car_id
-            if dcd.guide_price and not target.guide_price:
-                target.guide_price = dcd.guide_price
-            target.is_active = True
-            stats["matched"] += 1
-        else:
-            new_spec = CarSpec(
-                series_id=series_id, name=dcd.name,
-                guide_price=dcd.guide_price,
-                dongchedi_car_id=dcd.dcd_car_id,
-                is_active=True,
-            )
-            db.add(new_spec)
-            db.flush()
-            unified.append(new_spec)
-            unified_by_dcd[dcd.dcd_car_id] = new_spec
-            nn = _normalize_spec_name(dcd.name)
-            if nn:
-                norm_map[nn] = new_spec
-            stats["created"] += 1
-
-    # 处理易车网 specs
-    yc_q = db.query(YcCarSpec).filter(
-        YcCarSpec.series_id == series_id, YcCarSpec.is_active == True
-    )
-    if task_id:
-        yc_q = yc_q.filter(YcCarSpec.task_id == task_id)
-    yc_specs = yc_q.all()
-    for yc in yc_specs:
-        stats["total"] += 1
-        target = _match_spec(
-            yc.yc_car_id, yc.name, yc.guide_price,
-            unified_by_yc, "yiche_car_id",
-            norm_map, unified,
-        )
-        if target:
-            target.yiche_car_id = yc.yc_car_id
-            if yc.guide_price and not target.guide_price:
-                target.guide_price = yc.guide_price
-            target.is_active = True
-            stats["matched"] += 1
-        else:
-            new_spec = CarSpec(
-                series_id=series_id, name=yc.name,
-                guide_price=yc.guide_price,
-                yiche_car_id=yc.yc_car_id,
-                is_active=True,
-            )
-            db.add(new_spec)
-            db.flush()
-            unified.append(new_spec)
-            unified_by_yc[yc.yc_car_id] = new_spec
-            nn = _normalize_spec_name(yc.name)
-            if nn:
-                norm_map[nn] = new_spec
-            stats["created"] += 1
+def _spec_already_covered(spec: CarSpec, platform: str, platform_spec_id: str) -> bool:
+    """检查某个 manual car_spec 是否已包含该平台ID"""
+    field = PLATFORM_SPEC_FIELD.get(platform)
+    if not field:
+        return False
+    return str(getattr(spec, field, "") or "") == str(platform_spec_id)
 
 
-def _match_spec(
-    platform_id, name: str, guide_price: float,
-    id_map: dict, id_field: str,
-    norm_map: dict, all_unified: list,
-) -> CarSpec | None:
-    """按优先级匹配 unified spec：① 平台ID → ② normalized_name → ③ guide_price"""
-    # ① 已有平台ID
-    if platform_id in id_map:
-        return id_map[platform_id]
-
-    # ② normalized_name 精确匹配
-    nn = _normalize_spec_name(name)
-    if nn and nn in norm_map:
-        return norm_map[nn]
-
-    # ③ guide_price 差值 ≤ 0.05万（同系列同价格视为同款）
-    if guide_price:
-        for s in all_unified:
-            if s.guide_price and abs(s.guide_price - guide_price) <= 0.05:
-                # 额外检查：name 不能完全不同（防误匹配）
-                s_nn = _normalize_spec_name(s.name)
-                if nn and s_nn and SequenceMatcher(None, nn, s_nn).ratio() > 0.7:
-                    return s
-
-    return None
+def _match_spec_fuzzy(name: str, guide_price: float, candidates: list[CarSpec]) -> CarSpec | None:
+    """同车系内模糊匹配：指导价 ±0.05 + 名称相似度 > 0.85"""
+    if not guide_price or not name:
+        return None
+    nn = normalize_spec_name(name)
+    best = None
+    best_score = 0.0
+    for c in candidates:
+        if not c.guide_price or abs(c.guide_price - guide_price) > 0.05:
+            continue
+        c_nn = normalize_spec_name(c.name)
+        if not nn or not c_nn:
+            continue
+        score = SequenceMatcher(None, nn, c_nn).ratio()
+        if score > best_score and score > 0.85:
+            best_score = score
+            best = c
+    return best
 
 
 # ========== sync_dealers ==========
 
-def sync_dealers(db_factory, task_id: int = None) -> dict:
-    """跨平台经销商匹配同步。
-    处理顺序 AH → DCD → YC，未匹配时自动创建 unified dealer 并实时加入索引，
-    后续平台可立即模糊匹配到前面创建的 dealer，实现跨平台自动关联。
-    返回统计 {matched, fuzzy_matched, created, total}
+def sync_dealers(db_factory, task_id: int) -> dict:
+    """增量经销商匹配：从本次 origin_dealer 快照补充 dealer。
+    不清空已有映射，match_status='manual_matched' 的只做平台ID精确匹配。
     """
-    from app.scrapers.db_ops import extract_short_name
-
     db: Session = db_factory()
     stats = {"matched": 0, "fuzzy_matched": 0, "created": 0, "total": 0}
     try:
-        # 加载 unified 全量经销商 + 构建索引
-        all_dealers = db.query(Dealer).all()
-        ah_id_idx = {d.autohome_dealer_id: d for d in all_dealers if d.autohome_dealer_id}
-        dcd_id_idx = {d.dongchedi_dealer_id: d for d in all_dealers if d.dongchedi_dealer_id}
-        yc_id_idx = {d.yiche_dealer_id: d for d in all_dealers if d.yiche_dealer_id}
+        origins = db.query(OriginDealer).filter(
+            OriginDealer.task_id == task_id,
+        ).all()
 
-        def _create_dealer(name, city, province, dealer_type, platform, platform_id):
-            """自动创建 unified dealer 并加入内存索引"""
+        # 构建平台ID索引加速查找
+        all_dealers = db.query(Dealer).all()
+        id_indexes = {
+            "autohome_dealer_id": {str(d.autohome_dealer_id): d for d in all_dealers if d.autohome_dealer_id},
+            "dongchedi_dealer_id": {str(d.dongchedi_dealer_id): d for d in all_dealers if d.dongchedi_dealer_id},
+            "yiche_dealer_id": {str(d.yiche_dealer_id): d for d in all_dealers if d.yiche_dealer_id},
+        }
+
+        for o in origins:
+            stats["total"] += 1
+            fields = PLATFORM_DEALER_FIELD.get(o.platform)
+            if not fields:
+                continue
+            id_field, name_field = fields
+
+            # ① 平台ID精确匹配
+            target = id_indexes[id_field].get(str(o.platform_dealer_id))
+            if target:
+                setattr(target, name_field, o.name)
+                target.is_active = True
+                stats["matched"] += 1
+                continue
+
+            # ② 模糊名称匹配（仅非 manual_matched）
+            target = _fuzzy_find_dealer(o.name, o.city, all_dealers)
+            if target and target.match_status != "manual_matched":
+                setattr(target, id_field, o.platform_dealer_id)
+                setattr(target, name_field, o.name)
+                id_indexes[id_field][str(o.platform_dealer_id)] = target
+                target.is_active = True
+                _update_dealer_match_status(target)
+                stats["fuzzy_matched"] += 1
+                continue
+
+            # ③ 新建
             new_d = Dealer(
-                name=name,
-                short_name=extract_short_name(name),
-                province=province or "",
-                city=city or "",
-                dealer_type=dealer_type or "4S店",
+                name=o.name,
+                short_name=extract_short_name(o.name),
+                province=o.province or "",
+                city=o.city or "",
+                dealer_type=o.dealer_type or "4S店",
                 match_status="unmatched",
                 is_active=True,
             )
-            field_map = {
-                "autohome": ("autohome_dealer_id", "autohome_name"),
-                "dongchedi": ("dongchedi_dealer_id", "dongchedi_name"),
-                "yiche": ("yiche_dealer_id", "yiche_name"),
-            }
-            id_field, name_field = field_map[platform]
-            setattr(new_d, id_field, platform_id)
-            setattr(new_d, name_field, name)
+            setattr(new_d, id_field, o.platform_dealer_id)
+            setattr(new_d, name_field, o.name)
             db.add(new_d)
-            db.flush()  # 获取 id，让后续 fuzzy_match 能找到
+            db.flush()
             all_dealers.append(new_d)
-            return new_d
-
-        # 处理汽车之家经销商
-        ah_q = db.query(AhDealer)
-        if task_id:
-            ah_q = ah_q.filter(AhDealer.task_id == task_id)
-        for ah in ah_q.all():
-            stats["total"] += 1
-            target = ah_id_idx.get(ah.ah_dealer_id)
-            if target:
-                target.autohome_name = ah.name
-                stats["matched"] += 1
-                continue
-            target = _fuzzy_find(ah.name, ah.city, all_dealers, "autohome_dealer_id")
-            if target:
-                target.autohome_dealer_id = ah.ah_dealer_id
-                ah_id_idx[ah.ah_dealer_id] = target
-                target.autohome_name = ah.name
-                _update_match_status(target)
-                stats["fuzzy_matched"] += 1
-            else:
-                new_d = _create_dealer(
-                    ah.name, ah.city, ah.province,
-                    getattr(ah, "dealer_type", "4S店"),
-                    "autohome", ah.ah_dealer_id,
-                )
-                ah_id_idx[ah.ah_dealer_id] = new_d
-                stats["created"] += 1
-
-        # 处理懂车帝经销商
-        dcd_q = db.query(DcdDealer)
-        if task_id:
-            dcd_q = dcd_q.filter(DcdDealer.task_id == task_id)
-        for dcd in dcd_q.all():
-            stats["total"] += 1
-            target = dcd_id_idx.get(dcd.dcd_dealer_id)
-            if target:
-                target.dongchedi_name = dcd.name
-                stats["matched"] += 1
-                continue
-            target = _fuzzy_find(dcd.name, dcd.city, all_dealers, "dongchedi_dealer_id")
-            if target:
-                target.dongchedi_dealer_id = dcd.dcd_dealer_id
-                dcd_id_idx[dcd.dcd_dealer_id] = target
-                target.dongchedi_name = dcd.name
-                _update_match_status(target)
-                stats["fuzzy_matched"] += 1
-            else:
-                new_d = _create_dealer(
-                    dcd.name, dcd.city, dcd.province,
-                    getattr(dcd, "dealer_type", "4S店"),
-                    "dongchedi", dcd.dcd_dealer_id,
-                )
-                dcd_id_idx[dcd.dcd_dealer_id] = new_d
-                stats["created"] += 1
-
-        # 处理易车网经销商
-        yc_q = db.query(YcDealer)
-        if task_id:
-            yc_q = yc_q.filter(YcDealer.task_id == task_id)
-        for yc in yc_q.all():
-            stats["total"] += 1
-            target = yc_id_idx.get(yc.yc_dealer_id)
-            if target:
-                target.yiche_name = yc.name
-                stats["matched"] += 1
-                continue
-            target = _fuzzy_find(yc.name, yc.city, all_dealers, "yiche_dealer_id")
-            if target:
-                target.yiche_dealer_id = yc.yc_dealer_id
-                yc_id_idx[yc.yc_dealer_id] = target
-                target.yiche_name = yc.name
-                _update_match_status(target)
-                stats["fuzzy_matched"] += 1
-            else:
-                new_d = _create_dealer(
-                    yc.name, yc.city, yc.province,
-                    getattr(yc, "dealer_type", ""),
-                    "yiche", yc.yc_dealer_id,
-                )
-                yc_id_idx[yc.yc_dealer_id] = new_d
-                stats["created"] += 1
+            id_indexes[id_field][str(o.platform_dealer_id)] = new_d
+            stats["created"] += 1
 
         db.commit()
     except Exception as e:
@@ -337,42 +216,109 @@ def sync_dealers(db_factory, task_id: int = None) -> dict:
         db.close()
 
     logger.info(
-        f"[sync_dealers] 完成: matched={stats['matched']} "
-        f"fuzzy={stats['fuzzy_matched']} "
-        f"created={stats['created']} total={stats['total']}"
+        f"[sync_dealers] task#{task_id}: matched={stats['matched']} "
+        f"fuzzy={stats['fuzzy_matched']} created={stats['created']} total={stats['total']}"
     )
     return stats
 
 
-
-def _fuzzy_find(name: str, city: str, all_dealers: list, platform_id_field: str = None) -> Dealer | None:
-    """同城市 short_name 模糊匹配（阈值 0.85）
-    如果 platform_id_field 指定，跳过已有该平台ID的记录（防止同平台覆盖）
-    """
+def _fuzzy_find_dealer(name: str, city: str, all_dealers: list) -> Dealer | None:
     if not name or not city:
         return None
-    # 过滤候选集：如果目标已有该平台ID，不参与模糊匹配
-    candidates = all_dealers
-    if platform_id_field:
-        candidates = [d for d in all_dealers if not getattr(d, platform_id_field, None)]
-    if not candidates:
-        return None
-    dealer_id = fuzzy_match_dealer(name, city, candidates, threshold=0.85)
+    dealer_id = fuzzy_match_dealer(name, city, all_dealers, threshold=0.85)
     if dealer_id:
-        for d in candidates:
+        for d in all_dealers:
             if d.id == dealer_id:
                 return d
     return None
 
 
-def _update_match_status(dealer: Dealer):
-    """根据已有平台ID数量更新匹配状态（>=2 即 auto_matched）"""
+def _update_dealer_match_status(dealer: Dealer):
     if dealer.match_status == "manual_matched":
-        return  # 手动匹配不被自动逻辑覆盖
+        return
     count = sum([
         bool(dealer.autohome_dealer_id),
         bool(dealer.dongchedi_dealer_id),
         bool(dealer.yiche_dealer_id),
     ])
-    if count == 3:
+    if count >= 2:
         dealer.match_status = "auto_matched"
+
+
+# ========== sync_prices ==========
+
+def sync_prices(db_factory, task_id: int) -> dict:
+    """从 origin_price 映射到 dealer_price（按 task_id 幂等）。
+    先 DELETE 再 INSERT，保证重跑安全。
+    """
+    db: Session = db_factory()
+    stats = {"written": 0, "dealer_miss": 0, "spec_miss": 0, "total": 0}
+    try:
+        # 幂等清除
+        db.execute(sa_delete(DealerPrice).where(DealerPrice.task_id == task_id))
+        db.flush()
+
+        # 构建映射索引
+        all_dealers = db.query(Dealer).all()
+        dealer_indexes = {
+            "autohome": {str(d.autohome_dealer_id): d.id for d in all_dealers if d.autohome_dealer_id},
+            "dongchedi": {str(d.dongchedi_dealer_id): d.id for d in all_dealers if d.dongchedi_dealer_id},
+            "yiche": {str(d.yiche_dealer_id): d.id for d in all_dealers if d.yiche_dealer_id},
+        }
+
+        all_specs = db.query(CarSpec).all()
+        spec_indexes = {
+            "autohome": {str(s.autohome_spec_id): s.id for s in all_specs if s.autohome_spec_id},
+            "dongchedi": {str(s.dongchedi_car_id): s.id for s in all_specs if s.dongchedi_car_id},
+            "yiche": {str(s.yiche_car_id): s.id for s in all_specs if s.yiche_car_id},
+        }
+
+        # 批量读取 origin_price
+        origins = db.query(OriginPrice).filter(OriginPrice.task_id == task_id).all()
+
+        batch = []
+        for o in origins:
+            stats["total"] += 1
+            dealer_id = dealer_indexes.get(o.platform, {}).get(str(o.platform_dealer_id))
+            if not dealer_id:
+                stats["dealer_miss"] += 1
+                continue
+
+            spec_id = 0
+            if o.platform_spec_id:
+                spec_id = spec_indexes.get(o.platform, {}).get(str(o.platform_spec_id), 0)
+                if spec_id == 0:
+                    stats["spec_miss"] += 1
+
+            batch.append(DealerPrice(
+                task_id=task_id, crawl_date=o.crawl_date,
+                dealer_id=dealer_id, series_id=o.series_id,
+                spec_id=spec_id, source=o.platform,
+                dealer_price=o.dealer_price,
+                guide_price=o.guide_price,
+                discount=o.discount,
+                price_level="dealer",
+            ))
+
+            if len(batch) >= 500:
+                db.bulk_save_objects(batch)
+                db.flush()
+                batch.clear()
+
+        if batch:
+            db.bulk_save_objects(batch)
+
+        db.commit()
+        stats["written"] = stats["total"] - stats["dealer_miss"]
+    except Exception as e:
+        db.rollback()
+        logger.error(f"[sync_prices] 失败: {e}")
+        raise
+    finally:
+        db.close()
+
+    logger.info(
+        f"[sync_prices] task#{task_id}: written={stats['written']} "
+        f"dealer_miss={stats['dealer_miss']} spec_miss={stats['spec_miss']} total={stats['total']}"
+    )
+    return stats
