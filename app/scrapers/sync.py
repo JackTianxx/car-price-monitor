@@ -3,26 +3,20 @@ Sync 聚合模块 - 从 Platform Layer 读取数据，匹配聚合后写入 Unif
 
 sync_specs(db_factory, series_ids)  → 跨平台车型匹配
 sync_dealers(db_factory)            → 跨平台经销商匹配
-sync_prices(db_factory, crawl_date) → 通过 spec/dealer 映射写入统一报价
 """
 import re
-import json
 import logging
-from datetime import date
 from difflib import SequenceMatcher
 
 from sqlalchemy.orm import Session
-from sqlalchemy import func, delete as sa_delete
-from sqlalchemy.dialects.mysql import insert as mysql_insert
 
 from app.models import (
-    CarSpec, Dealer, DealerPrice,
-    AhCarSpec, AhDealer, AhPrice,
-    DcdCarSpec, DcdDealer, DcdPrice,
-    YcCarSpec, YcDealer, YcPrice,
+    CarSpec, Dealer,
+    AhCarSpec, AhDealer,
+    DcdCarSpec, DcdDealer,
+    YcCarSpec, YcDealer,
 )
 from app.scrapers.db_ops import fuzzy_match_dealer
-from app.scrapers.base import _cn_now
 
 logger = logging.getLogger(__name__)
 
@@ -380,126 +374,5 @@ def _update_match_status(dealer: Dealer):
         bool(dealer.dongchedi_dealer_id),
         bool(dealer.yiche_dealer_id),
     ])
-    if count >= 2:
+    if count == 3:
         dealer.match_status = "auto_matched"
-
-
-# ========== sync_prices ==========
-
-def sync_prices(db_factory, crawl_date: date, task_id: int = None) -> dict:
-    """通过 spec/dealer 映射，将平台 price 写入 unified dealer_price。
-    task_id: 只处理该任务的origin数据（None=按crawl_date全量，兼容旧调用）
-    """
-    db: Session = db_factory()
-    stats = {"synced": 0, "skipped_spec": 0, "skipped_dealer": 0, "total": 0}
-    try:
-        # 删除当天全量记录，重新写入（避免映射变更后残留冗余数据）
-        db.execute(sa_delete(DealerPrice).where(DealerPrice.crawl_date == crawl_date))
-        db.flush()
-
-        # 构建映射表
-        spec_ah_map = {s.autohome_spec_id: s for s in db.query(CarSpec).filter(CarSpec.autohome_spec_id.isnot(None)).all()}
-        spec_dcd_map = {s.dongchedi_car_id: s for s in db.query(CarSpec).filter(CarSpec.dongchedi_car_id.isnot(None)).all()}
-        spec_yc_map = {s.yiche_car_id: s for s in db.query(CarSpec).filter(CarSpec.yiche_car_id.isnot(None)).all()}
-
-        dealer_ah_map = {d.autohome_dealer_id: d for d in db.query(Dealer).filter(Dealer.autohome_dealer_id.isnot(None)).all()}
-        dealer_dcd_map = {d.dongchedi_dealer_id: d for d in db.query(Dealer).filter(Dealer.dongchedi_dealer_id.isnot(None)).all()}
-        dealer_yc_map = {d.yiche_dealer_id: d for d in db.query(Dealer).filter(Dealer.yiche_dealer_id.isnot(None)).all()}
-
-        # 汽车之家 prices
-        ah_pq = db.query(AhPrice)
-        if task_id:
-            ah_pq = ah_pq.filter(AhPrice.task_id == task_id)
-        else:
-            ah_pq = ah_pq.filter(AhPrice.crawl_date == crawl_date)
-        ah_prices = ah_pq.all()
-        for p in ah_prices:
-            stats["total"] += 1
-            spec = spec_ah_map.get(p.ah_spec_id)
-            dealer = dealer_ah_map.get(p.ah_dealer_id)
-            if not spec:
-                stats["skipped_spec"] += 1
-                continue
-            if not dealer:
-                stats["skipped_dealer"] += 1
-                continue
-            disc = round(p.guide_price - p.dealer_price, 2) if p.guide_price and p.dealer_price and p.guide_price > p.dealer_price else None
-            _upsert_unified_price(db, crawl_date, dealer.id, spec.series_id, spec.id,
-                                  "autohome", p.dealer_price, p.guide_price, disc)
-            stats["synced"] += 1
-
-        # 懂车帝 prices
-        dcd_pq = db.query(DcdPrice)
-        if task_id:
-            dcd_pq = dcd_pq.filter(DcdPrice.task_id == task_id)
-        else:
-            dcd_pq = dcd_pq.filter(DcdPrice.crawl_date == crawl_date)
-        dcd_prices = dcd_pq.all()
-        for p in dcd_prices:
-            stats["total"] += 1
-            spec = spec_dcd_map.get(p.dcd_car_id)
-            dealer = dealer_dcd_map.get(p.dcd_dealer_id)
-            if not spec:
-                stats["skipped_spec"] += 1
-                continue
-            if not dealer:
-                stats["skipped_dealer"] += 1
-                continue
-            guide = round(p.price + p.discount, 2) if p.discount else None
-            _upsert_unified_price(db, crawl_date, dealer.id, spec.series_id, spec.id,
-                                  "dongchedi", p.price, guide, p.discount)
-            stats["synced"] += 1
-
-        # 易车网 prices
-        yc_pq = db.query(YcPrice)
-        if task_id:
-            yc_pq = yc_pq.filter(YcPrice.task_id == task_id)
-        else:
-            yc_pq = yc_pq.filter(YcPrice.crawl_date == crawl_date)
-        yc_prices = yc_pq.all()
-        for p in yc_prices:
-            stats["total"] += 1
-            spec = spec_yc_map.get(p.yc_car_id)
-            dealer = dealer_yc_map.get(p.yc_dealer_id)
-            if not spec:
-                stats["skipped_spec"] += 1
-                continue
-            if not dealer:
-                stats["skipped_dealer"] += 1
-                continue
-            guide = spec.guide_price
-            disc = round(guide - p.price, 2) if guide and p.price and guide > p.price else None
-            _upsert_unified_price(db, crawl_date, dealer.id, spec.series_id, spec.id,
-                                  "yiche", p.price, guide, disc)
-            stats["synced"] += 1
-
-        db.commit()
-    except Exception as e:
-        db.rollback()
-        logger.error(f"[sync_prices] 失败: {e}")
-        raise
-    finally:
-        db.close()
-    logger.info(f"[sync_prices] 完成: synced={stats['synced']} skipped_spec={stats['skipped_spec']} skipped_dealer={stats['skipped_dealer']} total={stats['total']}")
-    return stats
-
-
-def _upsert_unified_price(
-    db: Session, crawl_date: date, dealer_id: int,
-    series_id: int, spec_id: int,
-    source: str, price: float, guide_price: float, discount: float,
-):
-    effective_spec_id = spec_id if spec_id is not None else 0
-    stmt = mysql_insert(DealerPrice).values(
-        crawl_date=crawl_date, dealer_id=dealer_id,
-        series_id=series_id, spec_id=effective_spec_id,
-        source=source, dealer_price=price,
-        guide_price=guide_price, discount=discount,
-        price_level="dealer",
-    )
-    stmt = stmt.on_duplicate_key_update(
-        dealer_price=stmt.inserted.dealer_price,
-        guide_price=stmt.inserted.guide_price,
-        discount=stmt.inserted.discount,
-    )
-    db.execute(stmt)
