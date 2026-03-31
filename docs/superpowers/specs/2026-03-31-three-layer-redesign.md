@@ -102,7 +102,7 @@
 
 #### car_spec — 统一车型表
 
-结构基本不变，删除 `normalized_name` 字段：
+删除 `normalized_name` 字段，新增 `match_status` 字段（NEW）：
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
@@ -113,7 +113,7 @@
 | autohome_spec_id | INT | 汽车之家 specId |
 | dongchedi_car_id | INT | 懂车帝 car_id |
 | yiche_car_id | INT | 易车 carId |
-| match_status | VARCHAR(20) DEFAULT 'auto' | auto / manual（人工合并后标记 manual） |
+| match_status | VARCHAR(20) DEFAULT 'auto' | **NEW** auto / manual（人工合并后标记 manual） |
 | is_active | BOOLEAN DEFAULT TRUE | |
 | created_at | DATETIME | |
 | updated_at | DATETIME | |
@@ -144,10 +144,11 @@
 | guide_price | FLOAT | 指导价（万元） |
 | discount | FLOAT | 优惠金额（万元） |
 | price_level | VARCHAR(10) DEFAULT 'dealer' | dealer / reference |
-| raw_data | TEXT | 原始 JSON 备份 |
 | created_at | DATETIME | |
 
-唯一约束：`(task_id, dealer_id, spec_id, source)`
+`raw_data` 字段删除 — 原始数据已保留在 origin_price.raw_data 中，通过 task_id 可回溯，无需冗余存储。
+
+唯一约束：`(task_id, dealer_id, series_id, spec_id, source)`
 索引：`(crawl_date, source)`, `series_id`, `dealer_id`, `(dealer_id, crawl_date)`
 
 ### 运维层（不变）
@@ -167,9 +168,9 @@
 
 ### 表总数变化
 
-旧：14张 → 新：11张（city, car_series, car_spec, dealer, dealer_price, crawl_task, api_call_log, origin_spec, origin_dealer, origin_price）
+旧：14张 → 新：10张（city, car_series, car_spec, dealer, dealer_price, crawl_task, api_call_log, origin_spec, origin_dealer, origin_price）
 
-注意：实际减掉6张旧 origin 表，加了3张新 origin 表，净减3张。加上 origin_price 是新功能，总计 11 张。
+减掉6张旧 origin 表，加3张新 origin 表（含新增的 origin_price），净减4张。
 
 ## Sync 逻辑重设计
 
@@ -178,15 +179,24 @@
 输入：task_id（本次采集任务）、series_ids（车系列表）
 
 ```python
-for each origin_spec in this task's batch:
-    1. 平台ID精确匹配:
-       查 car_spec 表，是否已有 autohome_spec_id / dongchedi_car_id / yiche_car_id = platform_spec_id
-       → 命中: 补充其他缺失平台ID（如果有），更新 is_active=True，跳过
+# 平台 → unified 字段映射
+PLATFORM_SPEC_FIELD = {
+    "autohome": "autohome_spec_id",
+    "dongchedi": "dongchedi_car_id",
+    "yiche": "yiche_car_id",
+}
 
-    2. 同车系 + 指导价匹配:
+for each origin_spec in this task's batch:
+    unified_field = PLATFORM_SPEC_FIELD[origin_spec.platform]
+
+    1. 平台ID精确匹配:
+       查 car_spec 表 WHERE {unified_field} = origin_spec.platform_spec_id
+       → 命中: 更新 is_active=True，跳过
+
+    2. 同车系 + 指导价 + 名称相似度匹配:
        同 series_id，guide_price 差值 ≤ 0.05万
-       → 如有多个候选，用 SequenceMatcher 比较名称相似度，取最高分（阈值 > 0.5）
-       → 命中: 补充平台ID，跳过
+       → 如有多个候选，用 normalize_spec_name() 归一化后 SequenceMatcher 比较，取最高分（阈值 > 0.85）
+       → 命中: 补充平台ID（setattr car_spec.{unified_field} = platform_spec_id），跳过
 
     3. 未匹配:
        创建新 car_spec 记录，填入该平台的 ID
@@ -201,17 +211,27 @@ for each origin_spec in this task's batch:
 输入：task_id
 
 ```python
-for each origin_dealer in this task's batch:
-    1. 平台ID精确匹配:
-       查 dealer 表，是否已有对应平台 dealer_id
-       → 命中: 更新名称、标记 is_active=True
+# 平台 → unified 字段映射
+PLATFORM_DEALER_FIELD = {
+    "autohome": ("autohome_dealer_id", "autohome_name"),
+    "dongchedi": ("dongchedi_dealer_id", "dongchedi_name"),
+    "yiche": ("yiche_dealer_id", "yiche_name"),
+}
 
-    2. 模糊名称匹配:
+for each origin_dealer in this task's batch:
+    id_field, name_field = PLATFORM_DEALER_FIELD[origin_dealer.platform]
+
+    1. 平台ID精确匹配:
+       查 dealer 表 WHERE {id_field} = origin_dealer.platform_dealer_id
+       → 命中: 更新 {name_field}，标记 is_active=True
+
+    2. 模糊名称匹配（仅当 match_status != 'manual_matched'）:
        同城市 + short_name 相似度 > 0.85
-       → 命中: 补充平台ID 和名称
+       → 命中: 补充 {id_field} 和 {name_field}
+       → 更新 match_status: 平台数>=2 时升级为 'auto_matched'
 
     3. 未匹配:
-       创建新 dealer 记录
+       创建新 dealer 记录（match_status='unmatched'）
 
     * match_status='manual_matched' 的记录: 只做步骤1，不做模糊匹配
 ```
@@ -255,6 +275,8 @@ for each origin_dealer in this task's batch:
 
 注意：run_prices 不再 DELETE dealer_price WHERE crawl_date=today，改为 sync_prices 按 task_id 精准清除。
 
+**同天多次采集**：允许同一天多次跑 prices 任务，各 task_id 的报价独立保留在 dealer_price 中。前端报价查询默认按 crawl_date 最新的 task_id 展示，也可切换查看历史任务。如需清理冗余，可手动删除旧 task_id 的数据。
+
 ## Scraper 层改动
 
 ### db_ops.py 重写
@@ -293,7 +315,15 @@ autohome.py / dongchedi.py / yiche.py 的 `fetch_specs`, `fetch_dealers`, `fetch
 
 ### Tab 结构
 
-保持5个Tab：概览 | 采集 | 原始数据 | 经销商/车型 | 报价
+保持5个Tab（名称微调）：
+
+| 旧名称 | 新名称 | 变化 |
+|--------|--------|------|
+| 数据概览 | 概览 | 无实质变化 |
+| 采集管理 | 采集 | 无实质变化 |
+| 车系车型 | 经销商/车型 | 合并经销商管理，含经销商工作台(v7保留) + 车型管理(新增合并) |
+| 经销商管理 | 原始数据 | 原Tab位置改为展示 origin 快照 |
+| 报价明细 | 报价 | 无实质变化 |
 
 ### 车型管理 — 新增合并功能
 
@@ -324,20 +354,22 @@ POST /api/prices/resync   — 重新同步某个任务的报价（body: {task_id
 
 ## 数据清理策略
 
-- origin_spec / origin_dealer：保留60天（可配置 ORIGIN_RETENTION_DAYS）
-- origin_price：保留60天（数据量较大，按 crawl_date 清理）
-- api_call_log：保留60天
+- origin_spec / origin_dealer：保留60天（可配置 ORIGIN_RETENTION_DAYS），按 `crawl_date < cutoff_date` 清理
+- origin_price：保留60天，按 `crawl_date < cutoff_date` 清理（数据量最大）
+- api_call_log：保留60天，按 `created_at < cutoff` 清理
 - dealer_price：不清理（业务数据永久保留）
 - car_spec / dealer：不清理（主数据永久保留）
+
+cleanup_origin_tables 函数需改为按 crawl_date 清理（旧代码按 updated_at）。
 
 ## 迁移策略
 
 历史数据不迁移（用户确认）。步骤：
-1. 创建3张新 origin 表
-2. 修改 car_spec 表（删 normalized_name，加 match_status）
-3. 修改 dealer_price 表（加 task_id）
+1. 创建3张新 origin 表（origin_spec, origin_dealer, origin_price）
+2. 修改 car_spec 表：DROP COLUMN normalized_name，ADD COLUMN match_status VARCHAR(20) DEFAULT 'auto'
+3. 修改 dealer_price 表：ADD COLUMN task_id INT NOT NULL DEFAULT 0，ALTER id BIGINT AUTO_INCREMENT，DROP raw_data，DROP 旧唯一约束，ADD 新唯一约束 (task_id, dealer_id, series_id, spec_id, source)
 4. 部署新代码
-5. 删除6张旧 origin 表
+5. 删除6张旧 origin 表（origin_ah_spec, origin_dcd_spec, origin_yc_spec, origin_ah_dealer, origin_dcd_dealer, origin_yc_dealer）
 
 ## 代码文件影响范围
 
