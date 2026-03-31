@@ -52,15 +52,11 @@
         .card-title::before { content: ''; width: 3px; height: 14px; background: var(--accent); border-radius: 2px; margin-right: 8px; display: inline-block; }
         .el-table { font-size: 12px !important; }
         .el-table th.el-table__cell { background: #f8f9fa !important; color: var(--text-primary) !important; font-weight: 600 !important; font-size: 11px !important; }
+        .el-table .task-row td { padding: 10px 0 !important; }
+        .el-table .task-row:hover td { background: #eef2ff !important; }
         .el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell { background: #fafbfc !important; }
         .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; padding: 10px 14px; background: #f8f9fa; border-radius: 6px; }
         .pagination-wrap { margin-top: 12px; display: flex; justify-content: flex-end; }
-        .crawl-control-bar { display: flex; align-items: flex-end; gap: 12px; padding: 16px; background: #f8f9fa; border-radius: 8px; margin-bottom: 16px; }
-        .crawl-control-bar .field { display: flex; flex-direction: column; gap: 4px; }
-        .crawl-control-bar .field-label { font-size: 11px; color: var(--text-secondary); font-weight: 500; }
-        .crawl-btn-start { height: 32px; padding: 0 24px; border: none; border-radius: 6px; background: var(--accent); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.15s; box-shadow: 0 1px 4px rgba(90,103,216,0.25); }
-        .crawl-btn-start:hover { box-shadow: 0 2px 8px rgba(90,103,216,0.35); }
-        .crawl-btn-start:disabled { opacity: 0.5; cursor: not-allowed; }
         .crawl-live-panel { border: 1px solid #cbd5e0; border-radius: 8px; background: #f7fafc; padding: 16px; margin-bottom: 16px; }
         .crawl-live-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
         .crawl-live-header .task-id { font-size: 12px; color: var(--accent); font-weight: 700; }
@@ -72,42 +68,9 @@
         .platform-counter.pc-autohome .pc-val { color: #38a169; }
         .platform-counter.pc-dongchedi .pc-val { color: #c05621; }
         .platform-counter.pc-yiche .pc-val { color: #c53030; }
-        .history-cards { display: flex; flex-direction: column; gap: 8px; }
-        .history-card { border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; background: #fff; transition: border-color 0.15s; cursor: pointer; }
-        .history-card:hover { border-color: var(--accent); }
-        .history-card.hc-running { border-color: var(--accent); background: var(--accent-light); }
-        .history-card.hc-error { border-color: var(--red); background: #fef2f2; }
-        .history-card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-        .history-card-header .hc-id { font-weight: 700; font-size: 13px; color: var(--text-primary); }
-        .history-card-header .hc-time { font-size: 11px; color: var(--text-muted); }
-        .history-card-body { display: flex; align-items: center; gap: 16px; }
-        .history-card-body .hc-info { flex: 1; }
-        .history-card-body .hc-info .hc-msg { font-size: 12px; color: var(--text-secondary); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .hc-platforms { display: flex; gap: 12px; }
-        .hc-plat { text-align: center; min-width: 60px; }
-        .hc-plat .hc-plat-val { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
-        .hc-plat .hc-plat-label { font-size: 10px; color: var(--text-muted); }
         .schedule-panel { display: flex; align-items: center; gap: 16px; padding: 10px 16px; background: linear-gradient(135deg, #ecfdf5, #f0fdf4); border: 1px solid #86efac40; border-radius: 8px; margin-bottom: 12px; }
         .schedule-panel .sch-label { font-size: 13px; font-weight: 600; }
         .schedule-panel .sch-next { font-size: 11px; color: var(--text-secondary); }
-        .monitor-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
-        .monitor-card { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 14px; text-align: center; }
-        .monitor-card .mc-val { font-size: 24px; font-weight: 800; color: var(--text-primary); font-variant-numeric: tabular-nums; }
-        .monitor-card .mc-delta { font-size: 11px; font-weight: 600; }
-        .monitor-card .mc-label { font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
-        .city-fail-summary { display: flex; gap: 16px; align-items: center; padding: 10px 14px; background: #f8f9fa; border-radius: 6px; margin-bottom: 12px; font-size: 12px; }
-        .city-fail-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; margin-bottom: 12px; }
-        .city-fail-card { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 12px; cursor: pointer; transition: all 0.15s; }
-        .city-fail-card:hover { box-shadow: var(--shadow-hover); transform: translateY(-1px); }
-        .city-fail-card.risk-high { border-color: #c53030; background: #fee2e2; }
-        .city-fail-card.risk-med { border-color: #92400e; background: #fef3c7; }
-        .city-fail-card .cfc-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-        .city-fail-card .cfc-city { font-size: 13px; font-weight: 700; }
-        .city-fail-card .cfc-bar { height: 6px; background: #e5e7eb; border-radius: 3px; overflow: hidden; margin-bottom: 3px; }
-        .city-fail-card .cfc-bar-fill { height: 100%; border-radius: 3px; }
-        .city-fail-card .cfc-plat-label { font-size: 10px; color: var(--text-secondary); display: flex; justify-content: space-between; }
-        .city-fail-card .cfc-errors { margin-top: 6px; display: flex; gap: 4px; flex-wrap: wrap; }
-        .city-fail-card .cfc-error-tag { font-size: 9px; padding: 1px 6px; border-radius: 3px; background: #fee2e2; color: #991b1b; }
         .matrix-table { width: 100%; border-collapse: collapse; font-size: 12px; }
         .matrix-table th, .matrix-table td { padding: 8px 10px; text-align: center; border: 1px solid var(--border); }
         .matrix-table th { background: #f8f9fa; font-weight: 600; color: var(--text-primary); position: sticky; top: 0; z-index: 1; }
@@ -392,33 +355,53 @@
                     <el-switch v-model="schedule.enabled" @change="toggleSchedule" active-text="开" inactive-text="关"></el-switch>
                 </div>
 
-                <!-- 采集控制栏 -->
-                <div class="crawl-control-bar">
-                    <div class="field">
-                        <span class="field-label">采集范围</span>
-                        <el-select v-model="crawl.scope" size="default" style="width:100px" @change="onScopeChange">
-                            <el-option label="全量采集" value="all"></el-option>
-                            <el-option label="单车系" value="single"></el-option>
-                        </el-select>
-                    </div>
-                    <div class="field" v-if="crawl.scope !== 'all'">
-                        <span class="field-label">车系</span>
-                        <el-select v-model="crawl.seriesName" placeholder="选择车系" filterable size="default" style="width:180px">
-                            <el-option v-for="s in seriesList" :key="s.name" :label="s.name + ' (' + s.brand + ')'" :value="s.name"></el-option>
-                        </el-select>
-                    </div>
-                    <div class="field">
-                        <span class="field-label">数据源</span>
-                        <el-checkbox-group v-model="crawl.sources" style="line-height:32px">
-                            <el-checkbox label="autohome"><el-tag type="success" size="small" effect="plain">汽车之家</el-tag></el-checkbox>
-                            <el-checkbox label="dongchedi"><el-tag type="warning" size="small" effect="plain">懂车帝</el-tag></el-checkbox>
-                            <el-checkbox label="yiche"><el-tag type="danger" size="small" effect="plain">易车网</el-tag></el-checkbox>
-                        </el-checkbox-group>
-                    </div>
-                    <div style="margin-left:auto;display:flex;gap:8px">
-                        <button class="crawl-btn-start" @click="startCrawl" :disabled="crawl.loading || (crawl.scope !== 'all' && !crawl.seriesName)">
-                            {{ crawl.loading ? '采集中...' : '开始采集' }}
-                        </button>
+                <!-- 采集管理 -->
+                <div class="card">
+                    <div class="card-title"><span>采集管理</span></div>
+                    <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
+                        <div style="flex:1;min-width:300px">
+                            <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+                                <el-radio-group v-model="crawl.scope" size="small">
+                                    <el-radio-button label="all">全量采集</el-radio-button>
+                                    <el-radio-button label="multi">选择车系</el-radio-button>
+                                </el-radio-group>
+                                <span v-if="crawl.scope==='multi' && crawl.selectedSeries.length" style="font-size:11px;color:var(--accent);font-weight:600">
+                                    已选 {{ crawl.selectedSeries.length }} 个车系
+                                </span>
+                            </div>
+                            <div v-if="crawl.scope==='multi'" style="background:#f8f9fa;border-radius:6px;padding:10px;max-height:200px;overflow-y:auto;margin-bottom:10px">
+                                <el-checkbox-group v-model="crawl.selectedSeries">
+                                    <div v-for="s in seriesList" :key="s.name" style="margin-bottom:4px">
+                                        <el-checkbox :label="s.name">
+                                            <span style="font-size:12px">{{ s.name }}</span>
+                                            <span style="font-size:10px;color:var(--text-muted);margin-left:4px">{{ s.brand }}</span>
+                                        </el-checkbox>
+                                    </div>
+                                </el-checkbox-group>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:10px">
+                                <span style="font-size:11px;color:var(--text-secondary)">数据源</span>
+                                <el-checkbox-group v-model="crawl.sources" size="small">
+                                    <el-checkbox-button label="autohome">汽车之家</el-checkbox-button>
+                                    <el-checkbox-button label="dongchedi">懂车帝</el-checkbox-button>
+                                    <el-checkbox-button label="yiche">易车网</el-checkbox-button>
+                                </el-checkbox-group>
+                            </div>
+                        </div>
+                        <div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap">
+                            <el-button type="primary" @click="startCrawl('specs')" :loading="crawl.loading"
+                                       :disabled="crawl.scope==='multi' && !crawl.selectedSeries.length">
+                                采集车型
+                            </el-button>
+                            <el-button type="warning" @click="startCrawl('dealers')" :loading="crawl.loading"
+                                       :disabled="crawl.scope==='multi' && !crawl.selectedSeries.length">
+                                采集经销商
+                            </el-button>
+                            <el-button type="success" @click="startCrawl('prices')" :loading="crawl.loading"
+                                       :disabled="crawl.scope==='multi' && !crawl.selectedSeries.length">
+                                采集报价
+                            </el-button>
+                        </div>
                     </div>
                 </div>
 
@@ -431,22 +414,22 @@
                         </el-tag>
                         <span class="task-msg">{{ crawl.currentTask.message }}</span>
                     </div>
-                    <div class="platform-counters" v-if="crawl.currentTask.progress && crawl.currentTask.progress.crawl">
-                        <div v-for="(count, scraper) in crawl.currentTask.progress.crawl" :key="scraper"
-                             class="platform-counter" :class="'pc-' + scraperKey(scraper)">
-                            <el-tag :type="scraperTagType(scraper)" size="small" effect="plain">{{ scraperLabel(scraper) }}</el-tag>
-                            <div class="pc-val">{{ count }}</div>
-                            <div class="pc-detail">原始数据</div>
+                    <div v-if="crawl.currentTask.progress && crawl.currentTask.progress.origin" class="platform-counters">
+                        <div v-for="(cfg, pkey) in {ah:{label:'汽车之家',cls:'pc-autohome',tag:'success'},dcd:{label:'懂车帝',cls:'pc-dongchedi',tag:'warning'},yc:{label:'易车网',cls:'pc-yiche',tag:'danger'}}" :key="pkey"
+                             class="platform-counter" :class="cfg.cls">
+                            <el-tag :type="cfg.tag" size="small" effect="plain">{{ cfg.label }}</el-tag>
+                            <div class="pc-val">{{ crawl.currentTask.progress.origin[pkey+'_specs'] || 0 }}型 / {{ crawl.currentTask.progress.origin[pkey+'_dealers'] || 0 }}商</div>
+                            <div class="pc-detail">{{ crawl.currentTask.progress.origin[pkey+'_specs']||0 }}车型 / {{ crawl.currentTask.progress.origin[pkey+'_dealers']||0 }}经销商</div>
                         </div>
                     </div>
                     <div v-if="crawl.currentTask.progress && crawl.currentTask.progress.sync && !crawl.currentTask.progress.sync.error" style="margin-top:8px;display:flex;gap:12px;flex-wrap:wrap">
                         <div v-if="crawl.currentTask.progress.sync.spec" class="sync-stat-card">
                             <div class="sync-stat-label">车型匹配</div>
-                            <div class="sync-stat-val">{{ crawl.currentTask.progress.sync.spec.matched || 0 }} / {{ crawl.currentTask.progress.sync.spec.total || 0 }}</div>
+                            <div class="sync-stat-val">{{ crawl.currentTask.progress.sync.spec.matched || 0 }} / {{ (crawl.currentTask.progress.sync.spec.matched||0) + (crawl.currentTask.progress.sync.spec.created||0) }}</div>
                         </div>
                         <div v-if="crawl.currentTask.progress.sync.dealer" class="sync-stat-card">
                             <div class="sync-stat-label">经销商</div>
-                            <div class="sync-stat-val">{{ crawl.currentTask.progress.sync.dealer.matched || 0 }} <span style="font-size:11px;color:var(--text-muted)">匹配</span> + {{ crawl.currentTask.progress.sync.dealer.created || 0 }} <span style="font-size:11px;color:var(--text-muted)">新建</span></div>
+                            <div class="sync-stat-val">{{ crawl.currentTask.progress.sync.dealer.matched || 0 }} 匹配 + {{ crawl.currentTask.progress.sync.dealer.created || 0 }} 新建</div>
                         </div>
                         <div v-if="crawl.currentTask.progress.sync.price" class="sync-stat-card">
                             <div class="sync-stat-label">报价同步</div>
@@ -455,187 +438,80 @@
                     </div>
                 </div>
 
-                <!-- 监控区 -->
+                <!-- 采集任务列表 -->
                 <div class="card">
-                    <div class="card-title"><span>采集监控</span></div>
-                    <div class="monitor-cards">
-                        <div class="monitor-card">
-                            <div class="mc-val">{{ monitorSummary.total_prices || 0 }}</div>
-                            <div class="mc-delta" :style="{color: (monitorSummary.price_delta||0) >= 0 ? 'var(--green)' : 'var(--red)'}">
-                                {{ monitorSummary.price_delta != null ? ((monitorSummary.price_delta >= 0 ? '+' : '') + monitorSummary.price_delta) : '-' }}
-                            </div>
-                            <div class="mc-label">总报价数</div>
-                        </div>
-                        <div class="monitor-card">
-                            <div class="mc-val">{{ monitorSummary.duration_sec ? Math.floor(monitorSummary.duration_sec / 60) + 'm' + (monitorSummary.duration_sec % 60) + 's' : '-' }}</div>
-                            <div class="mc-label">采集耗时</div>
-                        </div>
-                        <div class="monitor-card">
-                            <div class="mc-val" :style="{color: (monitorSummary.success_rate||100) < 95 ? 'var(--red)' : 'var(--green)'}">{{ monitorSummary.success_rate || 100 }}%</div>
-                            <div class="mc-label">总成功率</div>
-                        </div>
-                        <div class="monitor-card">
-                            <div class="mc-val">{{ monitorSummary.dealer_count || 0 }}</div>
-                            <div class="mc-label">经销商数</div>
-                        </div>
-                    </div>
-                    <!-- 两列图表 -->
-                    <el-row :gutter="12" style="margin-bottom:16px">
-                        <el-col :span="12">
-                            <div style="background:#f8f9fa;border-radius:6px;padding:10px">
-                                <div style="font-size:12px;font-weight:600;margin-bottom:6px">近10次采集趋势</div>
-                                <div id="chart-crawl-trend" class="chart-container-sm"></div>
-                            </div>
-                        </el-col>
-                        <el-col :span="12">
-                            <div style="background:#f8f9fa;border-radius:6px;padding:10px">
-                                <div style="font-size:12px;font-weight:600;margin-bottom:6px">最近一次三平台</div>
-                                <div id="chart-platform-bar" class="chart-container-sm"></div>
-                            </div>
-                        </el-col>
-                    </el-row>
-                    <!-- 三平台成功率进度条 -->
-                    <div v-if="monitorSummary.platform_stats">
-                        <div v-for="(cfg, pkey) in {autohome:{label:'汽车之家',color:'#48bb78'},dongchedi:{label:'懂车帝',color:'#ed8936'},yiche:{label:'易车网',color:'#e53e3e'}}" :key="pkey" style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-                            <span style="font-size:11px;font-weight:600;min-width:60px">{{ cfg.label }}</span>
-                            <div style="flex:1;height:20px;background:#f0f2f5;border-radius:10px;overflow:hidden">
-                                <div :style="{width: (monitorSummary.platform_stats[pkey] ? ((monitorSummary.platform_stats[pkey].total - monitorSummary.platform_stats[pkey].failed) / Math.max(monitorSummary.platform_stats[pkey].total,1) * 100) : 100) + '%', height:'100%', background:cfg.color, borderRadius:'10px', display:'flex', alignItems:'center', justifyContent:'flex-end', paddingRight:'6px', fontSize:'10px', color:'#fff', fontWeight:'600', transition:'width 0.5s'}">
-                                    {{ monitorSummary.platform_stats[pkey] ? Math.round((monitorSummary.platform_stats[pkey].total - monitorSummary.platform_stats[pkey].failed) / Math.max(monitorSummary.platform_stats[pkey].total,1) * 100) : 100 }}%
-                                </div>
-                            </div>
-                            <span style="font-size:11px;color:var(--text-muted);min-width:80px">
-                                {{ monitorSummary.platform_stats[pkey] ? monitorSummary.platform_stats[pkey].success : 0 }} / {{ monitorSummary.platform_stats[pkey] ? monitorSummary.platform_stats[pkey].total : 0 }}
-                            </span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 城市失败卡片区 -->
-                <div class="card" v-if="cityFailures.cities && cityFailures.cities.length">
-                    <div class="card-title"><span>城市失败详情</span></div>
-                    <div class="city-fail-summary">
-                        <span style="color:var(--red);font-weight:700">{{ cityFailures.failed_cities_count || 0 }} 个异常城市</span>
-                        <span>总请求: {{ cityFailures.total_requests || 0 }}</span>
-                        <span>失败: <span style="color:var(--red);font-weight:600">{{ cityFailures.total_failed || 0 }}</span></span>
-                        <span>成功率: {{ cityFailures.success_rate || 100 }}%</span>
-                    </div>
-                    <div class="city-fail-cards">
-                        <div v-for="city in cityFailures.cities" :key="city.city"
-                             class="city-fail-card" :class="cityRiskClass(city)"
-                             @click="openCityFailDetail(city)">
-                            <div class="cfc-header">
-                                <span class="cfc-city">{{ city.city }}</span>
-                                <el-tag :type="cityRiskLevel(city) === 'high' ? 'danger' : 'warning'" size="small" effect="dark">
-                                    {{ cityRiskLevel(city) === 'high' ? '高风险' : '中风险' }}
-                                </el-tag>
-                            </div>
-                            <div v-for="(cfg, pkey) in {autohome:{label:'家',color:'#48bb78'},dongchedi:{label:'懂',color:'#ed8936'},yiche:{label:'易',color:'#e53e3e'}}" :key="pkey">
-                                <template v-if="city.platforms[pkey]">
-                                    <div class="cfc-bar">
-                                        <div class="cfc-bar-fill" :style="{width: ((city.platforms[pkey].total - city.platforms[pkey].failed) / Math.max(city.platforms[pkey].total,1) * 100) + '%', background: cfg.color}"></div>
-                                    </div>
-                                    <div class="cfc-plat-label">
-                                        <span>{{ cfg.label }}</span>
-                                        <span>{{ city.platforms[pkey].total - city.platforms[pkey].failed }}/{{ city.platforms[pkey].total }}</span>
-                                    </div>
-                                </template>
-                            </div>
-                            <div class="cfc-errors" v-if="getCityErrors(city).length">
-                                <span v-for="err in getCityErrors(city)" :key="err" class="cfc-error-tag">{{ err }}</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 城市失败详情抽屉 -->
-                <el-drawer v-model="cityFailDrawerVisible" :title="'请求日志 - ' + cityFailDrawerCity" :size="360" destroy-on-close>
-                    <div v-for="log in cityFailLogs" :key="log.id" style="border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:8px;font-size:11px">
-                        <div style="display:flex;justify-content:space-between;margin-bottom:4px">
-                            <el-tag :type="{autohome:'success',dongchedi:'warning',yiche:'danger'}[log.platform]" size="small">{{ log.platform }}</el-tag>
-                            <span style="color:var(--text-muted)">{{ log.created_at }}</span>
-                        </div>
-                        <div style="margin-bottom:4px;word-break:break-all;color:var(--text-secondary)">{{ log.api_name }}</div>
-                        <div v-if="log.error_msg" style="color:var(--red);margin-bottom:4px">{{ log.error_msg }}</div>
-                        <div style="font-size:10px;color:var(--text-muted)">
-                            重试链:
-                            <span v-for="r in log.retry_chain" :key="r.attempt_num" :style="{color: r.success ? 'var(--green)' : 'var(--red)', marginRight:'4px'}">
-                                #{{ r.attempt_num }}({{ r.success ? 'OK' : r.error_type || 'fail' }})
-                            </span>
-                        </div>
-                    </div>
-                    <div v-if="!cityFailLogs.length" class="empty-state">暂无日志</div>
-                    <div class="pagination-wrap" v-if="cityFailLogTotal > 20">
-                        <el-pagination small layout="prev,pager,next" :total="cityFailLogTotal" :page-size="20" :current-page="cityFailLogPage" @current-change="loadCityFailLogs"></el-pagination>
-                    </div>
-                </el-drawer>
-
-                <!-- 采集历史 -->
-                <div class="card">
-                    <div class="card-title"><span>采集历史</span></div>
-                    <div v-if="crawlHistory.length" class="history-cards">
-                        <div v-for="task in crawlHistory" :key="task.id"
-                             class="history-card" :class="{'hc-running': task.status === 'running', 'hc-error': task.status === 'error'}"
-                             @click="openTaskDetail(task.id)">
-                            <div class="history-card-header">
-                                <div>
-                                    <span class="hc-id">#{{ task.id }}</span>
-                                    <el-tag :type="statusTagType(task.status)" size="small" effect="dark" style="margin-left:6px">
-                                        {{ {pending:'等待',running:'采集中',done:'完成',error:'出错'}[task.status] || task.status }}
+                    <div class="card-title"><span>采集任务列表</span></div>
+                    <el-table :data="crawlHistory" stripe @row-click="(row) => openTaskDetail(row.id)"
+                              row-class-name="task-row" highlight-current-row
+                              :row-style="{cursor:'pointer'}" style="font-size:13px">
+                        <el-table-column prop="id" label="ID" width="60">
+                            <template #default="{row}"><span style="font-weight:700;color:var(--text-secondary)">#{{ row.id }}</span></template>
+                        </el-table-column>
+                        <el-table-column prop="status" label="状态" width="85" align="center">
+                            <template #default="{row}">
+                                <el-tag :type="statusTagType(row.status)" size="default" effect="dark" style="width:56px;text-align:center">{{ {pending:'等待',running:'采集中',done:'完成',error:'出错'}[row.status] || row.status }}</el-tag>
+                            </template>
+                        </el-table-column>
+                        <el-table-column prop="task_type" label="类型" width="90" align="center">
+                            <template #default="{row}">
+                                <el-tag size="small" effect="plain">{{ {specs:'车型采集',dealers:'经销商采集',prices:'报价采集',full:'全量采集'}[row.task_type] || row.task_type || '全量采集' }}</el-tag>
+                            </template>
+                        </el-table-column>
+                        <el-table-column prop="series_name" label="采集目标" min-width="150">
+                            <template #default="{row}">
+                                <span style="font-weight:600">{{ row.scope === 'all' ? '全量采集' : row.series_name }}</span>
+                            </template>
+                        </el-table-column>
+                        <el-table-column label="数据源" width="140">
+                            <template #default="{row}">
+                                <template v-for="src in (row.source||'').split(',')" :key="src">
+                                    <el-tag v-if="src" :type="{autohome:'success',dongchedi:'warning',yiche:'danger'}[src.trim()]||'info'" size="small" effect="plain" style="margin-right:3px">
+                                        {{ {autohome:'家',dongchedi:'懂',yiche:'易'}[src.trim()] || src }}
                                     </el-tag>
-                                    <el-tag size="small" effect="plain" style="margin-left:4px">{{ task.scope === 'all' ? '全量' : task.series_name }}</el-tag>
-                                </div>
-                                <span class="hc-time">{{ task.created_at }}</span>
-                            </div>
-                            <div class="history-card-body">
-                                <div class="hc-info">
-                                    <div><span style="font-size:11px;color:var(--text-muted)">{{ task.source }}</span></div>
-                                    <div class="hc-msg">{{ task.message }}</div>
-                                </div>
-                                <div class="hc-platforms" v-if="task.progress && task.progress.origin">
-                                    <template v-for="(cfg, key) in {ah: {label:'汽车之家', color:'var(--green)'}, dcd: {label:'懂车帝', color:'var(--orange)'}, yc: {label:'易车网', color:'var(--red)'}}" :key="key">
-                                        <div class="hc-plat" v-if="(task.progress.origin[key+'_prices']||0) > 0">
-                                            <div class="hc-plat-val" :style="{color: cfg.color}">{{ task.progress.origin[key+'_prices'] }}</div>
-                                            <div class="hc-plat-label">{{ cfg.label }}</div>
-                                        </div>
-                                    </template>
-                                    <div v-if="task.progress.sync && task.progress.sync.price" class="hc-plat" style="border-left:1px solid var(--border);padding-left:8px">
-                                        <div class="hc-plat-val" style="color:var(--accent)">{{ task.progress.sync.price.synced || 0 }}</div>
-                                        <div class="hc-plat-label">已同步</div>
-                                    </div>
-                                </div>
-                                <div class="hc-platforms" v-else-if="task.progress && task.progress.crawl">
-                                    <div v-for="(count, scraper) in task.progress.crawl" :key="scraper" class="hc-plat">
-                                        <div class="hc-plat-val" :style="{color: scraperColor(scraper)}">{{ count }}</div>
-                                        <div class="hc-plat-label">{{ scraperLabel(scraper) }}</div>
-                                    </div>
-                                </div>
-                                <div class="hc-platforms" v-else>
-                                    <div class="hc-plat">
-                                        <div class="hc-plat-val" style="color:var(--text-muted)">{{ task.total || 0 }}</div>
-                                        <div class="hc-plat-label">总数</div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <div v-else class="empty-state">暂无采集记录</div>
+                                </template>
+                            </template>
+                        </el-table-column>
+                        <el-table-column prop="total" label="报价数" width="90" align="right">
+                            <template #default="{row}"><span style="font-size:15px;font-weight:700;color:var(--accent)">{{ row.total || 0 }}</span></template>
+                        </el-table-column>
+                        <el-table-column prop="message" label="信息" min-width="260" show-overflow-tooltip>
+                            <template #default="{row}"><span style="color:var(--text-secondary)">{{ row.message }}</span></template>
+                        </el-table-column>
+                        <el-table-column prop="created_at" label="创建时间" width="145" align="center">
+                            <template #default="{row}"><span style="color:var(--text-muted);font-size:12px">{{ (row.created_at||'').slice(0,16) }}</span></template>
+                        </el-table-column>
+                        <el-table-column width="50" align="center">
+                            <template #default><el-icon style="color:var(--text-muted)"><svg viewBox="0 0 1024 1024" width="14" height="14"><path d="M384 256l256 256-256 256" fill="currentColor"/></svg></el-icon></template>
+                        </el-table-column>
+                    </el-table>
+                    <div v-if="!crawlHistory.length" class="empty-state">暂无采集记录</div>
                 </div>
             </el-tab-pane>
 
             <!-- ==================== Tab3: 原始数据 ==================== -->
             <el-tab-pane label="原始数据" name="raw">
+                <!-- 任务筛选 -->
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+                    <span style="font-size:12px;color:var(--text-secondary);white-space:nowrap">采集批次</span>
+                    <el-select v-model="rawTaskId" size="small" style="width:320px" placeholder="选择采集任务" @change="onRawTaskChange">
+                        <el-option v-for="t in rawTaskList" :key="t.task_id" :value="t.task_id" :label="t.label"
+                                   :disabled="t.count === 0">
+                            <span style="float:left">{{ t.label }}</span>
+                            <span v-if="t.count === 0" style="float:right;color:var(--text-muted);font-size:11px;margin-left:12px">空</span>
+                        </el-option>
+                    </el-select>
+                </div>
                 <!-- 顶部汇总：3张平台卡 -->
                 <div class="raw-platform-cards">
                     <div v-for="(cfg, pkey) in {autohome:{label:'汽车之家',cls:'plat-ah'},dongchedi:{label:'懂车帝',cls:'plat-dcd'},yiche:{label:'易车网',cls:'plat-yc'}}" :key="pkey"
                          class="raw-plat-card" :class="cfg.cls">
                         <div class="rpc-header">{{ cfg.label }}</div>
                         <template v-if="rawSummary.platforms && rawSummary.platforms[pkey]">
-                            <div v-for="dtype in ['spec','dealer','price']" :key="dtype" class="rpc-row">
-                                <span class="rpc-type">{{ {spec:'车型',dealer:'经销商',price:'报价'}[dtype] }}</span>
+                            <div v-for="dtype in ['spec','dealer']" :key="dtype" class="rpc-row">
+                                <span class="rpc-type">{{ {spec:'车型',dealer:'经销商'}[dtype] }}</span>
                                 <span class="rpc-count">{{ rawSummary.platforms[pkey][dtype]?.count || 0 }}</span>
                                 <span class="rpc-meta" v-if="dtype==='dealer'">{{ rawSummary.platforms[pkey][dtype]?.city_count || 0 }}城</span>
                                 <span class="rpc-meta" v-if="dtype==='spec'">{{ rawSummary.platforms[pkey][dtype]?.series_count || 0 }}系</span>
-                                <span class="rpc-meta" v-if="dtype==='price' && rawSummary.platforms[pkey][dtype]?.avg_price">均{{ rawSummary.platforms[pkey][dtype].avg_price }}万</span>
                                 <span class="rpc-match" v-if="rawSummary.platforms[pkey][dtype]">
                                     <span style="color:var(--green)">{{ rawSummary.platforms[pkey][dtype].matched_count || 0 }}</span>/<span style="color:var(--text-muted)">{{ (rawSummary.platforms[pkey][dtype].count || 0) - (rawSummary.platforms[pkey][dtype].matched_count || 0) }}</span>
                                 </span>
@@ -662,15 +538,30 @@
                         </div>
                     </div>
                     <div style="display:flex;gap:0;margin-bottom:12px;border-bottom:1px solid var(--border)">
-                        <div v-for="t in ['spec','dealer','price']" :key="t"
+                        <div v-for="t in ['spec','dealer']" :key="t"
                              style="padding:6px 16px;cursor:pointer;font-size:12px;font-weight:500;transition:all 0.15s;border-bottom:2px solid transparent;margin-bottom:-1px"
                              :style="rawType === t ? {color:'var(--accent)',borderBottomColor:'var(--accent)'} : {color:'var(--text-secondary)'}"
                              @click="rawType = t; rawPage = 1; loadRawList()">
-                            {{ {spec:'车型',dealer:'经销商',price:'报价'}[t] }}
+                            {{ {spec:'车型',dealer:'经销商'}[t] }}
                         </div>
                     </div>
+                    <!-- 筛选栏 -->
+                    <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+                        <el-select v-model="rawFilter.series_id" placeholder="车系" clearable size="small" style="width:100px" @change="rawPage=1;loadRawList()">
+                            <el-option v-for="s in seriesList" :key="s.id" :label="s.name" :value="s.id"></el-option>
+                        </el-select>
+                        <el-select v-model="rawFilter.city" placeholder="城市" clearable filterable size="small" style="width:100px" @change="rawPage=1;loadRawList()">
+                            <el-option v-for="c in priceFilterCities" :key="c" :label="c" :value="c"></el-option>
+                        </el-select>
+                        <el-input v-model="rawFilter.search" placeholder="搜索名称" clearable size="small" style="width:140px" @keyup.enter="rawPage=1;loadRawList()" @clear="rawPage=1;loadRawList()"></el-input>
+                        <el-select v-model="rawFilter.matched" placeholder="匹配状态" clearable size="small" style="width:100px" @change="rawPage=1;loadRawList()">
+                            <el-option label="已匹配" value="true"></el-option>
+                            <el-option label="未匹配" value="false"></el-option>
+                        </el-select>
+                        <el-button size="small" type="primary" @click="rawPage=1;loadRawList()">查询</el-button>
+                    </div>
                     <el-table :data="rawList.data" size="small" stripe v-loading="rawList.loading" @row-click="openRawDetail" style="cursor:pointer">
-                        <el-table-column v-for="col in rawListCols" :key="col.prop" :prop="col.prop" :label="col.label" :width="col.width" show-overflow-tooltip></el-table-column>
+                        <el-table-column v-for="col in rawListCols" :key="col.prop" :prop="col.prop" :label="col.label" :width="col.width" :min-width="col.minWidth" show-overflow-tooltip></el-table-column>
                     </el-table>
                     <div class="pagination-wrap">
                         <el-pagination small layout="total, prev, pager, next" :total="rawList.total" :page-size="50" :current-page="rawPage" @current-change="p => { rawPage = p; loadRawList(); }"></el-pagination>
@@ -1153,12 +1044,14 @@
 
         <!-- 任务详情弹窗 -->
         <el-dialog v-model="taskDetailVisible" :title="'任务 #' + taskDetail.id + ' 详情'" width="860px" destroy-on-close>
-            <div style="display:flex;gap:20px;align-items:center;margin-bottom:14px;flex-wrap:wrap;font-size:13px">
+            <div style="display:flex;gap:16px;align-items:center;margin-bottom:14px;flex-wrap:wrap;font-size:13px">
                 <span><span style="color:var(--text-muted)">目标：</span>{{ taskDetail.scope === 'all' ? '全量采集' : taskDetail.series_name }}</span>
                 <el-tag :type="statusTagType(taskDetail.status)" size="small" effect="dark">{{ {pending:'等待中',running:'采集中',done:'已完成',error:'出错'}[taskDetail.status] || taskDetail.status }}</el-tag>
-                <span style="color:var(--text-muted);font-size:12px">{{ taskDetail.created_at }} → {{ taskDetail.finished_at || '...' }}</span>
+                <span style="color:var(--text-muted);font-size:12px">{{ (taskDetail.created_at||'').slice(0,16) }} → {{ (taskDetail.finished_at||'').slice(0,16) || '...' }}</span>
+                <span v-if="taskDetail.duration_sec" style="font-size:12px;color:var(--text-secondary)">耗时 {{ Math.floor(taskDetail.duration_sec/60) }}分{{ taskDetail.duration_sec%60 }}秒</span>
                 <span style="margin-left:auto;font-size:15px;font-weight:700;color:var(--accent)">{{ taskDetail.total || 0 }} 条报价</span>
             </div>
+            <!-- 三平台数据卡片 -->
             <div v-if="taskDetail.progress && taskDetail.progress.origin" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:14px">
                 <template v-for="(pkey, pidx) in ['ah','dcd','yc']" :key="pkey">
                     <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px">
@@ -1169,7 +1062,7 @@
                                 {{ taskDetail.platform_summary[{ah:'autohome',dcd:'dongchedi',yc:'yiche'}[pkey]].fail_rate }}% 失败率
                             </span>
                         </div>
-                        <div style="font-size:22px;font-weight:700;line-height:1;margin-bottom:2px" :style="{color:['var(--green)','var(--orange)','var(--red)'][pidx]}">{{ taskDetail.progress.origin[pkey+'_prices'] || 0 }}</div>
+                        <div style="font-size:22px;font-weight:700;line-height:1;margin-bottom:2px" :style="{color:['var(--green)','var(--orange)','var(--red)'][pidx]}">{{ taskDetail.progress.origin[pkey+'_specs'] || 0 }}型 / {{ taskDetail.progress.origin[pkey+'_dealers'] || 0 }}商</div>
                         <div style="font-size:11px;color:var(--text-muted);margin-bottom:6px">{{ taskDetail.progress.origin[pkey+'_specs']||0 }}车型 / {{ taskDetail.progress.origin[pkey+'_dealers']||0 }}经销商</div>
                         <div v-if="taskDetail.platform_summary && taskDetail.platform_summary[{ah:'autohome',dcd:'dongchedi',yc:'yiche'}[pkey]]" style="display:flex;gap:10px;font-size:11px">
                             <span><span style="color:var(--green);font-weight:600">{{ taskDetail.platform_summary[{ah:'autohome',dcd:'dongchedi',yc:'yiche'}[pkey]].success }}</span> 成功</span>
@@ -1179,6 +1072,7 @@
                     </div>
                 </template>
             </div>
+            <!-- 同步聚合 -->
             <div v-if="taskDetail.progress && taskDetail.progress.sync && !taskDetail.progress.sync.error"
                  style="border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin-bottom:14px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px">
                 <span style="font-size:11px;color:var(--text-muted);margin-right:4px">同步聚合</span>
@@ -1189,25 +1083,86 @@
                 <template v-if="taskDetail.progress.sync.price"><span style="font-weight:700;font-size:14px;color:var(--accent)">{{ taskDetail.progress.sync.price.synced||0 }} 条报价入库</span></template>
             </div>
             <div v-if="taskDetail.progress && taskDetail.progress.sync && taskDetail.progress.sync.error" style="color:var(--red);font-size:12px;margin-bottom:12px">同步出错: {{ taskDetail.progress.sync.error }}</div>
-            <div v-if="taskDetail.city_quality && taskDetail.city_quality.length">
-                <div style="font-size:12px;font-weight:600;margin-bottom:6px">城市采集质量 <span style="font-weight:400;color:var(--text-muted)">{{ taskDetail.city_quality.length }} 个城市存在问题</span></div>
-                <el-table :data="taskDetail.city_quality" size="small" stripe max-height="340" :default-sort="{prop:'total_fail',order:'descending'}">
-                    <el-table-column prop="city" label="城市" width="60" fixed></el-table-column>
-                    <el-table-column label="汽车之家" align="center" min-width="110">
-                        <template #default="{row}"><span :style="{color: row.fa>0?'var(--red)':row.low_ah?'#e6a23c':'inherit', fontWeight:(row.fa>0||row.low_ah)?600:'normal'}">{{ row.ah }}条</span><span v-if="row.fa>0" style="font-size:10px;color:var(--red);margin-left:3px">x{{ row.fa }}</span></template>
+            <!-- 城市失败聚合 -->
+            <div v-if="taskDetail.city_failures && taskDetail.city_failures.length">
+                <div style="font-size:13px;font-weight:600;margin-bottom:8px;display:flex;align-items:center;gap:8px">
+                    <span>城市失败统计</span>
+                    <span style="font-size:11px;font-weight:400;color:var(--text-muted)">（点击城市查看失败明细）</span>
+                    <span style="font-size:11px;font-weight:400;color:var(--text-muted);margin-left:auto">{{ taskDetail.city_failures.length }} 个城市有失败</span>
+                </div>
+                <el-table :data="taskDetail.city_failures" size="small" stripe max-height="220"
+                          highlight-current-row @row-click="onCityFailClick"
+                          :row-style="{cursor:'pointer'}" style="margin-bottom:10px">
+                    <el-table-column prop="city" label="城市" width="70">
+                        <template #default="{row}">
+                            <span :style="{fontWeight: failLogFilter.city===row.city?700:400, color: failLogFilter.city===row.city?'var(--accent)':''}">{{ row.city }}</span>
+                        </template>
                     </el-table-column>
-                    <el-table-column label="懂车帝" align="center" min-width="110">
-                        <template #default="{row}"><span :style="{color: row.fd>0?'var(--red)':row.low_dcd?'#e6a23c':'inherit', fontWeight:(row.fd>0||row.low_dcd)?600:'normal'}">{{ row.dcd }}条</span><span v-if="row.fd>0" style="font-size:10px;color:var(--red);margin-left:3px">x{{ row.fd }}</span></template>
+                    <el-table-column prop="total" label="总请求" width="65" align="right"></el-table-column>
+                    <el-table-column prop="success" label="成功" width="60" align="right">
+                        <template #default="{row}"><span style="color:var(--green);font-weight:600">{{ row.success }}</span></template>
                     </el-table-column>
-                    <el-table-column label="易车网" align="center" min-width="110">
-                        <template #default="{row}"><span :style="{color: row.fy>0?'var(--red)':row.low_yc?'#e6a23c':'inherit', fontWeight:(row.fy>0||row.low_yc)?600:'normal'}">{{ row.yc }}条</span><span v-if="row.fy>0" style="font-size:10px;color:var(--red);margin-left:3px">x{{ row.fy }}</span></template>
+                    <el-table-column prop="failed" label="失败" width="60" align="right">
+                        <template #default="{row}"><span style="color:var(--red);font-weight:600">{{ row.failed }}</span></template>
                     </el-table-column>
-                    <el-table-column prop="total_fail" label="总超时" width="68" sortable align="center">
-                        <template #default="{row}"><span :style="{color:row.total_fail>0?'var(--red)':'var(--text-muted)'}">{{ row.total_fail || '-' }}</span></template>
+                    <el-table-column prop="fail_rate" label="失败率" width="70" align="right" sortable>
+                        <template #default="{row}">
+                            <span :style="{fontWeight:600, color: row.fail_rate >= 50 ? 'var(--red)' : row.fail_rate >= 20 ? 'var(--orange)' : 'var(--text-secondary)'}">{{ row.fail_rate }}%</span>
+                        </template>
+                    </el-table-column>
+                    <el-table-column label="" min-width="100">
+                        <template #default="{row}">
+                            <el-progress :percentage="100 - row.fail_rate" :stroke-width="8" :show-text="false"
+                                         :color="row.fail_rate >= 50 ? '#e53e3e' : row.fail_rate >= 20 ? '#ed8936' : '#48bb78'"></el-progress>
+                        </template>
                     </el-table-column>
                 </el-table>
             </div>
-            <div v-else-if="taskDetail.status==='done'" style="font-size:12px;color:var(--green);padding:8px 0">全部城市三平台数据均衡，无超时失败</div>
+            <!-- 失败明细（点击城市后展开） -->
+            <div v-if="failLogFilter.city">
+                <div style="font-size:13px;font-weight:600;margin-bottom:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span>{{ failLogFilter.city }} 失败明细</span>
+                    <el-select v-model="failLogFilter.platform" placeholder="平台" clearable size="small" style="width:100px" @change="loadFailLogs(1)">
+                        <el-option label="汽车之家" value="autohome"></el-option>
+                        <el-option label="懂车帝" value="dongchedi"></el-option>
+                        <el-option label="易车网" value="yiche"></el-option>
+                    </el-select>
+                    <el-button size="small" text @click="failLogFilter.city=''; failLogs.items=[]; failLogs.total=0">清除筛选</el-button>
+                    <span style="font-size:11px;font-weight:400;color:var(--text-muted);margin-left:auto">共 {{ failLogs.total }} 条</span>
+                </div>
+                <el-table :data="failLogs.items" size="small" stripe max-height="260" v-loading="failLogs.loading" style="margin-bottom:8px">
+                    <el-table-column prop="platform" label="平台" width="55" align="center">
+                        <template #default="{row}">
+                            <el-tag :type="{autohome:'success',dongchedi:'warning',yiche:'danger'}[row.platform]" size="small" effect="dark">{{ {autohome:'家',dongchedi:'懂',yiche:'易'}[row.platform] }}</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="series_name" label="车系" width="70"></el-table-column>
+                    <el-table-column prop="api_name" label="接口" width="55"></el-table-column>
+                    <el-table-column prop="error_type" label="错误类型" width="85">
+                        <template #default="{row}">
+                            <el-tag :type="{'timeout':'warning','anti_crawl':'danger','proxy_error':'danger','server_error':'info'}[row.error_type]||'info'" size="small" effect="plain">{{ row.error_type }}</el-tag>
+                        </template>
+                    </el-table-column>
+                    <el-table-column prop="error_msg" label="错误信息" min-width="160" show-overflow-tooltip>
+                        <template #default="{row}"><span style="font-size:11px;color:var(--red)">{{ row.error_msg }}</span></template>
+                    </el-table-column>
+                    <el-table-column prop="http_status" label="HTTP" width="48" align="center">
+                        <template #default="{row}"><span style="color:var(--text-muted)">{{ row.http_status || '-' }}</span></template>
+                    </el-table-column>
+                    <el-table-column prop="attempt_num" label="重试" width="42" align="center">
+                        <template #default="{row}"><span :style="{fontWeight:600, color: row.attempt_num > 1 ? 'var(--orange)' : 'var(--text-muted)'}">{{ row.attempt_num }}</span></template>
+                    </el-table-column>
+                    <el-table-column prop="duration_ms" label="耗时" width="55" align="right">
+                        <template #default="{row}"><span style="font-size:11px;color:var(--text-muted)">{{ row.duration_ms ? row.duration_ms+'ms' : '-' }}</span></template>
+                    </el-table-column>
+                    <el-table-column prop="proxy_ip" label="代理" width="75" show-overflow-tooltip>
+                        <template #default="{row}"><span style="font-size:10px;color:var(--text-muted);font-family:monospace">{{ row.proxy_ip || '-' }}</span></template>
+                    </el-table-column>
+                </el-table>
+                <div v-if="failLogs.total > 50" style="display:flex;justify-content:flex-end">
+                    <el-pagination v-model:current-page="failLogs.page" :page-size="50" :total="failLogs.total" layout="total, prev, pager, next" small @current-change="loadFailLogs"></el-pagination>
+                </div>
+            </div>
         </el-dialog>
     </div>
 </div>
@@ -1313,13 +1268,11 @@ const app = createApp({
         async function loadOverview() {
             overviewLoading.value = true;
             try {
-                const [r1, r2, r3] = await Promise.all([
+                const [r1] = await Promise.all([
                     fetch('/api/stats/overview').then(r => r.json()),
-                    fetch('/api/crawl/anomaly').then(r => r.json()).catch(() => ({ has_anomaly: false, details: [] })),
                     loadTrendData(),
                 ]);
                 Object.assign(overview, r1);
-                Object.assign(anomaly, r2);
                 await loadMatrix();
             } catch (e) {}
             overviewLoading.value = false;
@@ -1328,12 +1281,40 @@ const app = createApp({
 
         // ========== 任务详情 ==========
         const taskDetailVisible = ref(false);
-        const taskDetail = reactive({ id: 0, series_name: '', source: '', scope: '', status: '', total: 0, message: '', progress: null, created_at: '', finished_at: '', platform_summary: {}, city_quality: [] });
+        const taskDetail = reactive({ id: 0, series_name: '', source: '', scope: '', status: '', total: 0, message: '', progress: null, created_at: '', finished_at: '', duration_sec: null, platform_summary: {}, city_failures: [] });
+
+        const failLogFilter = reactive({ city: '', platform: '' });
+        const failLogs = reactive({ items: [], total: 0, page: 1, loading: false });
 
         async function openTaskDetail(taskId) {
             taskDetailVisible.value = true;
-            Object.assign(taskDetail, { id: taskId, platform_summary: {}, progress: null, city_quality: [] });
-            try { const res = await fetch('/api/crawl/detail/' + taskId).then(r => r.json()); Object.assign(taskDetail, res); } catch (e) {}
+            Object.assign(taskDetail, { id: taskId, platform_summary: {}, progress: null, duration_sec: null, city_failures: [] });
+            Object.assign(failLogFilter, { city: '', platform: '' });
+            Object.assign(failLogs, { items: [], total: 0, page: 1, loading: false });
+            try {
+                const res = await fetch('/api/crawl/detail/' + taskId).then(r => r.json());
+                Object.assign(taskDetail, res);
+            } catch (e) {}
+        }
+
+        function onCityFailClick(row) {
+            failLogFilter.city = row.city;
+            failLogFilter.platform = '';
+            loadFailLogs(1);
+        }
+
+        async function loadFailLogs(page) {
+            if (typeof page === 'number') failLogs.page = page;
+            failLogs.loading = true;
+            const params = new URLSearchParams({ page: failLogs.page, size: 50 });
+            if (failLogFilter.city) params.set('city', failLogFilter.city);
+            if (failLogFilter.platform) params.set('platform', failLogFilter.platform);
+            try {
+                const res = await fetch('/api/crawl/fail-logs/' + taskDetail.id + '?' + params).then(r => r.json());
+                failLogs.items = res.items || [];
+                failLogs.total = res.total || 0;
+            } catch (e) { failLogs.items = []; failLogs.total = 0; }
+            failLogs.loading = false;
         }
 
         const pipelineDedupCount = computed(() => {
@@ -1341,7 +1322,7 @@ const app = createApp({
             if (!p || !p.crawl || !p.origin) return 0;
             const apiTotal = Object.values(p.crawl).reduce((s, v) => s + (typeof v === 'number' ? v : 0), 0);
             const o = p.origin;
-            const dbTotal = (o.ah_prices||0) + (o.dcd_prices||0) + (o.yc_prices||0);
+            const dbTotal = (o.ah_specs||0) + (o.dcd_specs||0) + (o.yc_specs||0) + (o.ah_dealers||0) + (o.dcd_dealers||0) + (o.yc_dealers||0);
             return Math.max(0, apiTotal - dbTotal);
         });
 
@@ -1407,19 +1388,22 @@ const app = createApp({
         async function updateSpec(specId, field, value) { await fetch('/api/specs/' + specId + '?' + new URLSearchParams({ [field]: value }), { method: 'PUT' }); }
 
         // ========== 采集管理 ==========
-        const crawl = reactive({ seriesName: '', scope: 'all', sources: ['autohome', 'dongchedi', 'yiche'], loading: false, currentTask: null, pollTimer: null });
+        const crawl = reactive({ selectedSeries: [], scope: 'all', sources: ['autohome', 'dongchedi', 'yiche'], loading: false, currentTask: null, pollTimer: null });
         const crawlHistory = ref([]);
 
-        function onScopeChange(val) { if (val === 'all') crawl.seriesName = ''; }
-
-        async function startCrawl() {
-            if (crawl.scope !== 'all' && !crawl.seriesName) { ElementPlus.ElMessage.warning('请先选择车系'); return; }
+        async function startCrawl(phase) {
             if (!crawl.sources.length) { ElementPlus.ElMessage.warning('请至少选择一个数据源'); return; }
+            if (crawl.scope === 'multi' && !crawl.selectedSeries.length) { ElementPlus.ElMessage.warning('请至少选择一个车系'); return; }
             crawl.loading = true;
-            const params = new URLSearchParams({ series_name: crawl.seriesName || '全量', sources: crawl.sources.join(','), scope: crawl.scope });
+            const params = new URLSearchParams({
+                series_names: crawl.scope === 'multi' ? crawl.selectedSeries.join(',') : '',
+                sources: crawl.sources.join(','),
+                scope: crawl.scope,
+            });
             try {
-                const res = await fetch('/api/crawl/start?' + params, { method: 'POST' }).then(r => r.json());
-                if (res.task_id) { startPolling(res.task_id); ElementPlus.ElMessage.success('采集任务已启动'); }
+                const res = await fetch('/api/crawl/' + phase + '?' + params, { method: 'POST' }).then(r => r.json());
+                if (res.error) { ElementPlus.ElMessage.error(res.error); }
+                else if (res.task_id) { startPolling(res.task_id); ElementPlus.ElMessage.success('采集任务已启动'); }
             } catch (e) { ElementPlus.ElMessage.error('启动失败'); }
             crawl.loading = false;
         }
@@ -1444,10 +1428,6 @@ const app = createApp({
         }
 
         function statusTagType(status) { return { pending: 'info', running: '', done: 'success', error: 'danger' }[status] || 'info'; }
-        function scraperKey(name) { const k = name.replace('Scraper','').toLowerCase(); return {autohome:'autohome', dongchedi:'dongchedi', yiche:'yiche'}[k] || k; }
-        function scraperLabel(name) { return {autohome:'汽车之家',dongchedi:'懂车帝',yiche:'易车网'}[scraperKey(name)] || name; }
-        function scraperTagType(name) { return {autohome:'success',dongchedi:'warning',yiche:'danger'}[scraperKey(name)] || 'info'; }
-        function scraperColor(name) { return {autohome:'var(--green)',dongchedi:'var(--orange)',yiche:'var(--red)'}[scraperKey(name)] || 'var(--text-muted)'; }
 
         // ========== 定时任务 ==========
         const schedule = reactive({ enabled: true, cron_hour: 7, cron_minute: 0, next_run: null });
@@ -1458,84 +1438,6 @@ const app = createApp({
         }
         async function toggleSchedule(val) { await fetch('/api/schedule/toggle?enabled=' + val, { method: 'POST' }); loadSchedule(); }
         async function updateScheduleTime(val) { if (!val) return; const [h, m] = val.split(':').map(Number); await fetch('/api/schedule/update?hour=' + h + '&minute=' + m, { method: 'POST' }); loadSchedule(); }
-
-        // ========== 监控 ==========
-        const monitorSummary = reactive({ total_prices: 0, price_delta: null, duration_sec: null, success_rate: 100, dealer_count: 0, platform_stats: null, platform_counts: null, task_id: null });
-
-        async function loadMonitorSummary() {
-            try { const res = await fetch('/api/crawl/monitor/summary').then(r => r.json()); if (!res.error) Object.assign(monitorSummary, res); } catch(e) {}
-        }
-
-        function renderCrawlTrend() {
-            const el = document.getElementById('chart-crawl-trend');
-            if (!el || !trendData.value.length) return;
-            const chart = echarts.init(el);
-            chart.setOption({
-                tooltip: { trigger: 'axis' },
-                legend: { data: ['家', '懂', '易'], bottom: 0, textStyle: { fontSize: 10 } },
-                grid: { top: 10, right: 10, bottom: 35, left: 40 },
-                xAxis: { type: 'category', data: trendData.value.map(d => d.crawl_date), axisLabel: { fontSize: 9, rotate: 30 } },
-                yAxis: { type: 'value', axisLabel: { fontSize: 9 } },
-                series: [
-                    { name: '家', type: 'line', data: trendData.value.map(d => d.ah_count), smooth: true, lineStyle: { color: '#48bb78', width: 2 }, itemStyle: { color: '#48bb78' }, areaStyle: { color: 'rgba(72,187,120,0.1)' } },
-                    { name: '懂', type: 'line', data: trendData.value.map(d => d.dcd_count), smooth: true, lineStyle: { color: '#ed8936', width: 2 }, itemStyle: { color: '#ed8936' }, areaStyle: { color: 'rgba(237,137,54,0.1)' } },
-                    { name: '易', type: 'line', data: trendData.value.map(d => d.yc_count), smooth: true, lineStyle: { color: '#e53e3e', width: 2 }, itemStyle: { color: '#e53e3e' }, areaStyle: { color: 'rgba(229,62,62,0.1)' } },
-                ],
-            });
-        }
-
-        function renderPlatformBar() {
-            const el = document.getElementById('chart-platform-bar');
-            if (!el || !monitorSummary.platform_counts) return;
-            const chart = echarts.init(el);
-            const pc = monitorSummary.platform_counts;
-            chart.setOption({
-                tooltip: { trigger: 'axis' },
-                grid: { top: 10, right: 10, bottom: 25, left: 40 },
-                xAxis: { type: 'category', data: ['汽车之家', '懂车帝', '易车网'], axisLabel: { fontSize: 10 } },
-                yAxis: { type: 'value', axisLabel: { fontSize: 9 } },
-                series: [{ type: 'bar', data: [
-                    { value: pc.autohome || 0, itemStyle: { color: '#48bb78' } },
-                    { value: pc.dongchedi || 0, itemStyle: { color: '#ed8936' } },
-                    { value: pc.yiche || 0, itemStyle: { color: '#e53e3e' } },
-                ], barWidth: 40 }],
-            });
-        }
-
-        // ========== 城市失败 ==========
-        const cityFailures = reactive({ total_cities: 0, failed_cities_count: 0, total_requests: 0, total_failed: 0, success_rate: 100, cities: [] });
-        const cityFailDrawerVisible = ref(false);
-        const cityFailDrawerCity = ref('');
-        const cityFailLogs = ref([]);
-        const cityFailLogTotal = ref(0);
-        const cityFailLogPage = ref(1);
-
-        async function loadCityFailures() {
-            if (!monitorSummary.task_id) return;
-            try { const res = await fetch('/api/crawl/monitor/city-failures?task_id=' + monitorSummary.task_id).then(r => r.json()); Object.assign(cityFailures, res); } catch(e) {}
-        }
-
-        function cityRiskLevel(city) { const rate = city.total_requests > 0 ? city.total_failed / city.total_requests : 0; return rate > 0.1 ? 'high' : 'med'; }
-        function cityRiskClass(city) { return cityRiskLevel(city) === 'high' ? 'risk-high' : 'risk-med'; }
-        function getCityErrors(city) {
-            const errors = new Set();
-            Object.values(city.platforms || {}).forEach(p => { Object.keys(p.errors || {}).forEach(e => errors.add(e)); });
-            return [...errors];
-        }
-
-        function openCityFailDetail(city) {
-            cityFailDrawerCity.value = city.city; cityFailDrawerVisible.value = true; cityFailLogPage.value = 1;
-            loadCityFailLogs(1);
-        }
-
-        async function loadCityFailLogs(page) {
-            cityFailLogPage.value = page;
-            const params = new URLSearchParams({ task_id: monitorSummary.task_id, city: cityFailDrawerCity.value, status: 'fail', page, size: 20 });
-            try {
-                const res = await fetch('/api/crawl/monitor/request-log?' + params).then(r => r.json());
-                cityFailLogs.value = res.items || []; cityFailLogTotal.value = res.total || 0;
-            } catch(e) { cityFailLogs.value = []; }
-        }
 
         // ========== 经销商管理 ==========
         const dealerFilter = reactive({ search: '', cityPath: [], match_status: '', platform: '' });
@@ -1716,44 +1618,82 @@ const app = createApp({
         // ========== 原始数据 ==========
         const rawSummary = reactive({ task_id: null, platforms: {} });
         const rawPlatform = ref('autohome');
-        const rawType = ref('price');
+        const rawType = ref('spec');
         const rawPage = ref(1);
         const rawList = reactive({ data: [], total: 0, loading: false });
+        const rawFilter = reactive({ series_id: '', city: '', search: '', matched: '' });
         const rawDetailVisible = ref(false);
         const rawDetailData = ref(null);
+        const rawTaskList = ref([]);
+        const rawTaskId = ref(null);
 
-        async function loadRawSummary() { try { Object.assign(rawSummary, await fetch('/api/raw/summary').then(r => r.json())); } catch(e) {} }
+        async function loadRawTasks() {
+            try {
+                rawTaskList.value = await fetch('/api/raw/tasks').then(r => r.json());
+                if (!rawTaskId.value && rawTaskList.value.length) {
+                    const first = rawTaskList.value.find(t => t.count > 0) || rawTaskList.value[0];
+                    rawTaskId.value = first.task_id;
+                }
+            } catch(e) {}
+        }
+
+        async function loadRawSummary() {
+            const params = rawTaskId.value ? '?task_id=' + rawTaskId.value : '';
+            try { Object.assign(rawSummary, await fetch('/api/raw/summary' + params).then(r => r.json())); } catch(e) {}
+        }
+
+        function onRawTaskChange(taskId) {
+            rawTaskId.value = taskId;
+            rawPage.value = 1;
+            loadRawSummary();
+            loadRawList();
+        }
 
         const rawListCols = computed(() => {
             const p = rawPlatform.value, t = rawType.value;
-            if (t === 'spec') return [
-                { prop: 'series_name', label: '车系', width: 80 }, { prop: 'name', label: '车型名称', width: 260 },
-                { prop: 'guide_price', label: '指导价(万)', width: 90 }, { prop: 'is_active', label: '在售', width: 60 },
-                { prop: p==='autohome'?'ah_spec_id':p==='dongchedi'?'dcd_car_id':'yc_car_id', label: '平台ID', width: 100 },
-            ];
-            if (t === 'dealer') return [
-                { prop: 'name', label: '经销商名称', width: 240 }, { prop: 'province', label: '省份', width: 70 },
-                { prop: 'city', label: '城市', width: 70 }, { prop: 'dealer_type', label: '类型', width: 70 },
-                { prop: p==='autohome'?'ah_dealer_id':p==='dongchedi'?'dcd_dealer_id':'yc_dealer_id', label: '平台ID', width: 100 },
-            ];
-            if (p === 'autohome') return [
-                { prop: 'crawl_date', label: '日期', width: 100 }, { prop: 'ah_spec_id', label: '车型ID', width: 90 },
-                { prop: 'ah_dealer_id', label: '经销商ID', width: 90 }, { prop: 'dealer_price', label: '报价(万)', width: 90 }, { prop: 'guide_price', label: '指导价(万)', width: 90 },
-            ];
-            if (p === 'dongchedi') return [
-                { prop: 'crawl_date', label: '日期', width: 100 }, { prop: 'dcd_car_id', label: '车型ID', width: 90 },
-                { prop: 'dcd_dealer_id', label: '经销商ID', width: 90 }, { prop: 'city_name', label: '城市', width: 70 }, { prop: 'price', label: '报价(万)', width: 90 },
-            ];
-            return [
-                { prop: 'crawl_date', label: '日期', width: 100 }, { prop: 'yc_car_id', label: '车型ID', width: 90 },
-                { prop: 'yc_dealer_id', label: '经销商ID', width: 90 }, { prop: 'yc_city_id', label: '城市ID', width: 70 }, { prop: 'price', label: '报价(万)', width: 90 },
-            ];
+            // spec: id, series_id(+name), platform_id, name, guide_price, is_active, task_id, updated_at
+            if (t === 'spec') {
+                const pid = p==='autohome'?'ah_spec_id':p==='dongchedi'?'dcd_car_id':'yc_car_id';
+                return [
+                    { prop: 'id', label: 'ID', width: 55 },
+                    { prop: 'series_name', label: '车系', width: 70 },
+                    { prop: pid, label: '平台ID', width: 80 },
+                    { prop: 'name', label: '车型名称', minWidth: 260 },
+                    { prop: 'guide_price', label: '指导价(万)', width: 90 },
+                    { prop: 'is_active', label: '在售', width: 55 },
+                    { prop: 'task_id', label: '任务ID', width: 65 },
+                    { prop: 'updated_at', label: '更新时间', width: 150 },
+                ];
+            }
+            // dealer: id, platform_id, name, short_name, province, city, dealer_type, address, task_id, updated_at
+            if (t === 'dealer') {
+                const did = p==='autohome'?'ah_dealer_id':p==='dongchedi'?'dcd_dealer_id':'yc_dealer_id';
+                return [
+                    { prop: 'id', label: 'ID', width: 55 },
+                    { prop: did, label: '平台ID', width: 95 },
+                    { prop: 'name', label: '经销商名称', minWidth: 200 },
+                    { prop: 'short_name', label: '简称', minWidth: 120 },
+                    { prop: 'province', label: '省份', width: 65 },
+                    { prop: 'city', label: '城市', width: 65 },
+                    { prop: 'dealer_type', label: '类型', width: 65 },
+                    { prop: 'address', label: '地址', minWidth: 200 },
+                    { prop: 'task_id', label: '任务ID', width: 65 },
+                    { prop: 'updated_at', label: '更新时间', width: 150 },
+                ];
+            }
+            // fallback
+            return [];
         });
 
         async function loadRawList() {
             rawList.loading = true;
             const params = new URLSearchParams({ platform: rawPlatform.value, type: rawType.value, page: rawPage.value, size: 50 });
-            try { const res = await fetch('/api/origin/list?' + params).then(r => r.json()); rawList.data = res.data || []; rawList.total = res.total || 0; } catch(e) { rawList.data = []; }
+            if (rawTaskId.value) params.set('task_id', rawTaskId.value);
+            if (rawFilter.series_id) params.set('series_id', rawFilter.series_id);
+            if (rawFilter.city) params.set('city', rawFilter.city);
+            if (rawFilter.search) params.set('search', rawFilter.search);
+            if (rawFilter.matched) params.set('matched', rawFilter.matched);
+            try { const res = await fetch('/api/origin/list?' + params).then(r => r.json()); rawList.data = res.items || res.data || []; rawList.total = res.total || 0; } catch(e) { rawList.data = []; }
             rawList.loading = false;
         }
 
@@ -1827,8 +1767,8 @@ const app = createApp({
         function onTabChange(tab) {
             const name = tab.props.name;
             if (name === 'overview') { loadOverview(); }
-            else if (name === 'crawl') { loadCrawlHistory(); loadSchedule(); loadSeries(); loadMonitorSummary().then(() => { loadCityFailures(); loadTrendData().then(() => nextTick(() => { renderCrawlTrend(); renderPlatformBar(); })); }); }
-            else if (name === 'raw') { loadRawSummary(); loadRawList(); }
+            else if (name === 'crawl') { loadCrawlHistory(); loadSchedule(); loadSeries(); }
+            else if (name === 'raw') { loadRawTasks().then(() => { loadRawSummary(); loadRawList(); }); }
             else if (name === 'dealer-spec') { loadPriceFilters(); loadDealers(); loadDealerStats(); loadSeries(); }
             else if (name === 'prices') { loadPriceFilters(); loadSeries(); loadNewPrices(); }
         }
@@ -1842,14 +1782,11 @@ const app = createApp({
             matrixData, matrixTotals, loadMatrix, drillDown, drillVisible, drillTitle, drillData, drillPage, drillSize, loadDrillPage,
             trendData,
             taskDetailVisible, taskDetail, openTaskDetail, pipelineDedupCount,
+            failLogFilter, failLogs, loadFailLogs, onCityFailClick,
             seriesList, showAddSeries, newSeries, loadSeries, addSeries, updateSeriesField, resetNewSeries, searchSeriesIds, deleteSeries,
             specTab, selectSeries, loadSpecs, updateSpec,
-            crawl, crawlHistory, startCrawl, onScopeChange, statusTagType, loadCrawlHistory,
-            scraperKey, scraperLabel, scraperTagType, scraperColor,
+            crawl, crawlHistory, startCrawl, statusTagType, loadCrawlHistory,
             schedule, scheduleTimeStr, toggleSchedule, updateScheduleTime,
-            monitorSummary, loadMonitorSummary,
-            cityFailures, loadCityFailures, cityRiskLevel, cityRiskClass, getCityErrors,
-            cityFailDrawerVisible, cityFailDrawerCity, cityFailLogs, cityFailLogTotal, cityFailLogPage, openCityFailDetail, loadCityFailLogs,
             dealerFilter, dealers, dealerStats, loadDealers, loadDealerStats,
             dealerDetailVisible, dealerDetailData, openDealerDetail, onDealerRowClick, unlinkFromDetail,
             dealerTab, dsSubTab, wbCity, wbCitySearch, wbCityFilter, wbCities, wbFilteredCities, wbDealerSearch,
@@ -1857,7 +1794,8 @@ const app = createApp({
             wbSelectedMap, wbSelectedCount, wbSelectedSeq, wbShowMergeDialog, wbMergeVisible, wbMergeName, wbDoMerge,
             wbHighlightId, wbAppendMode, wbAppendTarget, wbAppendSource, wbCancelAppend,
             loadWbCities, loadWorkbenchV2,
-            rawSummary, rawPlatform, rawType, rawPage, rawList, rawListCols, loadRawSummary, loadRawList,
+            rawSummary, rawPlatform, rawType, rawPage, rawList, rawListCols, rawFilter, loadRawSummary, loadRawList,
+            rawTaskList, rawTaskId, onRawTaskChange, loadRawTasks,
             rawDetailVisible, rawDetailData, openRawDetail,
             priceFilter, newPrices, priceFilterCities, loadNewPrices,
             priceDetailVisible, priceDetailRow, priceHistory, crossPlatformData, openPriceDetail,
