@@ -69,10 +69,34 @@ def _migrate_add_columns(eng):
         "CREATE INDEX ix_dp_dealer_crawl_date ON dealer_price(dealer_id, crawl_date)",
         "CREATE INDEX ix_dp_spec_dealer ON dealer_price(spec_id, dealer_id)",
         "CREATE INDEX ix_acl_task_api_city ON api_call_log(task_id, api_name, city)",
+        # --- 2026-03-31: 新增 normalized_name 字段（origin + unified） ---
+        "ALTER TABLE car_spec ADD COLUMN normalized_name VARCHAR(200) COMMENT '归一化名称（去噪音，跨平台匹配用）' AFTER name",
+        "ALTER TABLE origin_ah_spec ADD COLUMN normalized_name VARCHAR(200) COMMENT '归一化名称' AFTER name",
+        "ALTER TABLE origin_dcd_spec ADD COLUMN normalized_name VARCHAR(200) COMMENT '归一化名称' AFTER name",
+        "ALTER TABLE origin_yc_spec ADD COLUMN normalized_name VARCHAR(200) COMMENT '归一化名称' AFTER name",
         # --- 2026-03-31: 删除 origin_price 表（架构重构：dealer×series 维度） ---
         "DROP TABLE IF EXISTS origin_ah_price",
         "DROP TABLE IF EXISTS origin_dcd_price",
         "DROP TABLE IF EXISTS origin_yc_price",
+        # --- 2026-03-31: 三层架构重整 ---
+        # CarSpec: 删 normalized_name，加 match_status
+        "ALTER TABLE car_spec ADD COLUMN match_status VARCHAR(20) DEFAULT 'auto' COMMENT '匹配状态：auto/manual'",
+        "ALTER TABLE car_spec DROP COLUMN normalized_name",
+        # DealerPrice: 加 task_id，改 id 为 BIGINT，删 raw_data，改唯一约束
+        "ALTER TABLE dealer_price ADD COLUMN task_id INT NOT NULL DEFAULT 0 COMMENT '关联 crawl_task.id' AFTER id",
+        "ALTER TABLE dealer_price MODIFY COLUMN id BIGINT AUTO_INCREMENT",
+        "ALTER TABLE dealer_price DROP COLUMN raw_data",
+        # 清理旧数据避免唯一约束冲突
+        "DELETE dp1 FROM dealer_price dp1 INNER JOIN dealer_price dp2 ON dp1.dealer_id=dp2.dealer_id AND dp1.series_id=dp2.series_id AND dp1.spec_id=dp2.spec_id AND dp1.source=dp2.source AND dp1.task_id=dp2.task_id AND dp1.id < dp2.id",
+        "ALTER TABLE dealer_price DROP INDEX uk_daily_dealer_series_spec",
+        "ALTER TABLE dealer_price ADD UNIQUE INDEX uk_task_dealer_series_spec_source (task_id, dealer_id, series_id, spec_id, source)",
+        # 删除旧 origin 表
+        "DROP TABLE IF EXISTS origin_ah_spec",
+        "DROP TABLE IF EXISTS origin_dcd_spec",
+        "DROP TABLE IF EXISTS origin_yc_spec",
+        "DROP TABLE IF EXISTS origin_ah_dealer",
+        "DROP TABLE IF EXISTS origin_dcd_dealer",
+        "DROP TABLE IF EXISTS origin_yc_dealer",
     ]
     with eng.connect() as conn:
         for sql in migrations:
