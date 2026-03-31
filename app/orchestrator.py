@@ -14,9 +14,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.models import (
     CarSeries, CrawlTask,
-    AhCarSpec, AhDealer,
-    DcdCarSpec, DcdDealer,
-    YcCarSpec, YcDealer,
+    OriginSpec, OriginDealer, OriginPrice,
     CarSpec, Dealer, DealerPrice,
 )
 from app.scrapers.base import reset_all, _cn_now, _cn_today, get_pool_transport_stats
@@ -78,14 +76,10 @@ def _count_origin_tables(db_factory, task_id: int) -> dict:
     """查询本次任务写入 origin 表的实际行数"""
     db = db_factory()
     try:
-        return {
-            "ah_specs": db.query(func.count(AhCarSpec.id)).filter(AhCarSpec.task_id == task_id).scalar() or 0,
-            "ah_dealers": db.query(func.count(AhDealer.id)).filter(AhDealer.task_id == task_id).scalar() or 0,
-            "dcd_specs": db.query(func.count(DcdCarSpec.id)).filter(DcdCarSpec.task_id == task_id).scalar() or 0,
-            "dcd_dealers": db.query(func.count(DcdDealer.id)).filter(DcdDealer.task_id == task_id).scalar() or 0,
-            "yc_specs": db.query(func.count(YcCarSpec.id)).filter(YcCarSpec.task_id == task_id).scalar() or 0,
-            "yc_dealers": db.query(func.count(YcDealer.id)).filter(YcDealer.task_id == task_id).scalar() or 0,
-        }
+        specs = db.query(func.count(OriginSpec.id)).filter(OriginSpec.task_id == task_id).scalar() or 0
+        dealers = db.query(func.count(OriginDealer.id)).filter(OriginDealer.task_id == task_id).scalar() or 0
+        prices = db.query(func.count(OriginPrice.id)).filter(OriginPrice.task_id == task_id).scalar() or 0
+        return {"specs": specs, "dealers": dealers, "prices": prices}
     finally:
         db.close()
 
@@ -132,7 +126,7 @@ async def run_specs(task_id: int, db_factory, sources: list[str] = None):
         from app.scrapers.sync import sync_specs
         _update_task_progress(db_factory, task_id, "同步车型...")
         series_ids = [s.id for s in series_list]
-        spec_stats = sync_specs(db_factory, series_ids, task_id=task_id)
+        spec_stats = sync_specs(db_factory, task_id, series_ids)
 
         origin = _count_origin_tables(db_factory, task_id)
 
@@ -194,7 +188,7 @@ async def run_dealers(task_id: int, db_factory, sources: list[str] = None):
 
         from app.scrapers.sync import sync_dealers
         _update_task_progress(db_factory, task_id, "同步经销商...")
-        dealer_stats = sync_dealers(db_factory, task_id=task_id)
+        dealer_stats = sync_dealers(db_factory, task_id)
 
         origin = _count_origin_tables(db_factory, task_id)
 
@@ -227,9 +221,7 @@ async def run_dealers(task_id: int, db_factory, sources: list[str] = None):
 
 
 async def run_prices(task_id: int, db_factory, sources: list[str] = None):
-    """报价采集：遍历 unified dealer × series，直写 dealer_price"""
-    from sqlalchemy import delete as sa_delete
-
+    """报价采集：遍历 unified dealer × series，写入 origin_price → sync_prices 聚合到 dealer_price"""
     db = db_factory()
     try:
         task = db.query(CrawlTask).get(task_id)
@@ -252,33 +244,19 @@ async def run_prices(task_id: int, db_factory, sources: list[str] = None):
     reset_all()
 
     try:
-        # 清除当天旧数据（按 source 过滤）
-        today = _cn_today()
-        _update_task_progress(db_factory, task_id, "清除当天旧报价...")
-        db = db_factory()
-        try:
-            db.execute(sa_delete(DealerPrice).where(
-                DealerPrice.crawl_date == today,
-                DealerPrice.source.in_(sources),
-            ))
-            db.commit()
-        finally:
-            db.close()
-
-        # 三平台并行采集报价
+        # 三平台并行采集报价（写入 origin_price）
         _update_task_progress(db_factory, task_id, "采集报价中...")
         scrapers = _build_scrapers(db_factory, task_id, sources)
         tasks_list = [s.run(series_list, phases=["prices"]) for s in scrapers]
         await asyncio.gather(*tasks_list, return_exceptions=True)
 
-        # 统计
-        db = db_factory()
-        try:
-            total_prices = db.query(func.count(DealerPrice.id)).filter(
-                DealerPrice.crawl_date == today
-            ).scalar() or 0
-        finally:
-            db.close()
+        # 映射聚合到 dealer_price（幂等：先 DELETE task_id 再 INSERT）
+        from app.scrapers.sync import sync_prices
+        _update_task_progress(db_factory, task_id, "同步报价...")
+        price_stats = sync_prices(db_factory, task_id)
+
+        origin = _count_origin_tables(db_factory, task_id)
+        total_prices = price_stats.get("written", 0)
 
         db = db_factory()
         try:
@@ -287,6 +265,10 @@ async def run_prices(task_id: int, db_factory, sources: list[str] = None):
             task.finished_at = _cn_now()
             task.message = f"完成: {total_prices} 条报价"
             task.total = total_prices
+            task.progress_detail = json.dumps(
+                {"origin": origin, "sync": {"price": price_stats}},
+                ensure_ascii=False, default=str,
+            )
             db.commit()
         finally:
             db.close()
