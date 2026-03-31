@@ -1,6 +1,6 @@
 """
 采集 DB 操作层（ETL 重构版）
-- 平台表 upsert：upsert_ah_spec / upsert_ah_dealer / upsert_ah_price 等
+- 平台表 upsert：upsert_ah_spec / upsert_ah_dealer / upsert_dealer_price 等
 - log_api_call / flush_api_logs: API 调用日志（批量缓冲写入）
 - cleanup_origin_tables: 过期 origin 数据清理
 - extract_short_name / fuzzy_match_dealer: 经销商匹配工具（供 sync.py 使用）
@@ -18,10 +18,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 
 from app.models import (
-    AhCarSpec, AhDealer, AhPrice,
-    DcdCarSpec, DcdDealer, DcdPrice,
-    YcCarSpec, YcDealer, YcPrice,
-    ApiCallLog,
+    AhCarSpec, AhDealer,
+    DcdCarSpec, DcdDealer,
+    YcCarSpec, YcDealer,
+    ApiCallLog, DealerPrice,
 )
 from app.scrapers.base import _cn_now
 
@@ -175,27 +175,6 @@ def upsert_ah_dealer(db: Session, task_id: int,
     db.execute(stmt)
 
 
-def upsert_ah_price(db: Session, crawl_date: date, task_id: int,
-                    series_id: int, ah_spec_id: int, ah_dealer_id: int,
-                    province_id: int, dealer_price: float, guide_price: float = None,
-                    ah_city_id: int = None):
-    stmt = mysql_insert(AhPrice).values(
-        crawl_date=crawl_date, series_id=series_id,
-        ah_spec_id=ah_spec_id, ah_dealer_id=ah_dealer_id,
-        province_id=province_id, ah_city_id=ah_city_id,
-        dealer_price=dealer_price, guide_price=guide_price,
-        task_id=task_id,
-    )
-    stmt = stmt.on_duplicate_key_update(
-        dealer_price=stmt.inserted.dealer_price,
-        guide_price=stmt.inserted.guide_price,
-        ah_city_id=stmt.inserted.ah_city_id,
-        task_id=stmt.inserted.task_id,
-        updated_at=_cn_now(),
-    )
-    db.execute(stmt)
-
-
 # ========== 懂车帝平台表 upsert ==========
 
 def upsert_dcd_spec(db: Session, series_id: int, task_id: int,
@@ -243,25 +222,6 @@ def upsert_dcd_dealer(db: Session, task_id: int,
         province=stmt.inserted.province,
         city=stmt.inserted.city,
         address=stmt.inserted.address,
-        task_id=stmt.inserted.task_id,
-        updated_at=_cn_now(),
-    )
-    db.execute(stmt)
-
-
-def upsert_dcd_price(db: Session, crawl_date: date, task_id: int,
-                     series_id: int, dcd_car_id: int, dcd_dealer_id: str,
-                     city_name: str, price: float, discount: float = None):
-    stmt = mysql_insert(DcdPrice).values(
-        crawl_date=crawl_date, series_id=series_id,
-        dcd_car_id=dcd_car_id, dcd_dealer_id=dcd_dealer_id,
-        city_name=city_name,
-        price=price, discount=discount,
-        task_id=task_id,
-    )
-    stmt = stmt.on_duplicate_key_update(
-        price=stmt.inserted.price,
-        discount=stmt.inserted.discount,
         task_id=stmt.inserted.task_id,
         updated_at=_cn_now(),
     )
@@ -323,20 +283,26 @@ def upsert_yc_dealer(db: Session, task_id: int,
     db.execute(stmt)
 
 
-def upsert_yc_price(db: Session, crawl_date: date, task_id: int,
-                    series_id: int, yc_car_id: int, yc_dealer_id: str,
-                    yc_city_id: int, price: float):
-    stmt = mysql_insert(YcPrice).values(
-        crawl_date=crawl_date, series_id=series_id,
-        yc_car_id=yc_car_id, yc_dealer_id=yc_dealer_id,
-        yc_city_id=yc_city_id,
-        price=price,
-        task_id=task_id,
+# ========== 统一报价表 upsert ==========
+
+def upsert_dealer_price(
+    db: Session, crawl_date, dealer_id: int, series_id: int,
+    spec_id: int, source: str, dealer_price: float,
+    guide_price: float = None, discount: float = None,
+):
+    """直写 dealer_price 表（prices 采集阶段使用）"""
+    effective_spec_id = spec_id if spec_id is not None else 0
+    stmt = mysql_insert(DealerPrice).values(
+        crawl_date=crawl_date, dealer_id=dealer_id,
+        series_id=series_id, spec_id=effective_spec_id,
+        source=source, dealer_price=dealer_price,
+        guide_price=guide_price, discount=discount,
+        price_level="dealer",
     )
     stmt = stmt.on_duplicate_key_update(
-        price=stmt.inserted.price,
-        task_id=stmt.inserted.task_id,
-        updated_at=_cn_now(),
+        dealer_price=stmt.inserted.dealer_price,
+        guide_price=stmt.inserted.guide_price,
+        discount=stmt.inserted.discount,
     )
     db.execute(stmt)
 
@@ -467,9 +433,9 @@ def _write_log_batch(db_factory, batch: list[dict]):
 ORIGIN_RETENTION_DAYS = int(os.getenv("ORIGIN_RETENTION_DAYS", "60"))
 
 _ORIGIN_TABLES = [
-    AhCarSpec, AhDealer, AhPrice,
-    DcdCarSpec, DcdDealer, DcdPrice,
-    YcCarSpec, YcDealer, YcPrice,
+    AhCarSpec, AhDealer,
+    DcdCarSpec, DcdDealer,
+    YcCarSpec, YcDealer,
 ]
 
 
