@@ -387,41 +387,51 @@ class DongchediScraper:
         try:
             data = resp.json()
             result = []
-            tab_list = data.get("data", {}).get("tab_list", [])
-            current_year = ""
-            for tab in tab_list[:1]:
-                for group in tab.get("data", []):
-                    info = group.get("info", {})
-                    if not isinstance(info, dict):
-                        continue
-                    car_id = info.get("car_id")
-                    car_name = info.get("name", "")
+            raw_data = data.get("data", [])
 
-                    if not car_id:
-                        year_match = re.match(r'(\d{4}款)', car_name)
-                        if year_match:
-                            current_year = year_match.group(1)
-                        continue
+            # 带 dealer_id 时返回扁平列表，不带时返回 tab_list 结构
+            if isinstance(raw_data, list):
+                items = raw_data
+            elif isinstance(raw_data, dict):
+                items = []
+                for tab in raw_data.get("tab_list", [])[:1]:
+                    for group in tab.get("data", []):
+                        info = group.get("info", {})
+                        if isinstance(info, dict) and info.get("car_id"):
+                            items.append(info)
+            else:
+                items = []
 
-                    price_str = info.get("dealer_price", "") or info.get("price", "")
-                    price_val = None
-                    m = re.search(r'([\d.]+)', price_str)
-                    if m:
-                        price_val = float(m.group(1))
+            for item in items:
+                car_id = item.get("car_id")
+                if not car_id:
+                    continue
 
-                    guide_str = info.get("price", "")
-                    guide_val = None
-                    mg = re.search(r'([\d.]+)', guide_str)
-                    if mg:
-                        guide_val = float(mg.group(1))
+                car_name = item.get("car_name") or item.get("name", "")
+                year = item.get("year")
+                if year:
+                    car_name = f"{year}款 {car_name}"
 
-                    if price_val:
-                        result.append({
-                            "car_id": car_id,
-                            "car_name": f"{current_year} {car_name}" if current_year else car_name,
-                            "price": price_val,
-                            "guide_price": guide_val,
-                        })
+                # dealer_price: "9.49万" 或 price_y: 94900（分）
+                price_str = item.get("dealer_price", "") or item.get("official_price", "")
+                price_val = None
+                m = re.search(r'([\d.]+)', str(price_str))
+                if m:
+                    price_val = float(m.group(1))
+
+                guide_str = item.get("official_price", "")
+                guide_val = None
+                mg = re.search(r'([\d.]+)', str(guide_str))
+                if mg:
+                    guide_val = float(mg.group(1))
+
+                if price_val:
+                    result.append({
+                        "car_id": car_id,
+                        "car_name": car_name,
+                        "price": price_val,
+                        "guide_price": guide_val,
+                    })
             return result, url, resp_text, proxy_ip
         except Exception:
             return [], url, resp_text, proxy_ip

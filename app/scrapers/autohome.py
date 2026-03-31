@@ -381,7 +381,7 @@ class AutohomeScraper:
         """调用 getdealerspeclist 获取经销商某车系全部车型报价"""
         url = (
             f"https://dealer.autohome.com.cn/api/dealerlq/car/dealercars/getdealerspeclist"
-            f"?dealerId={dealer_id}&seriesId={series_id}"
+            f"?_appid=pc&dealerId={dealer_id}&seriesId={series_id}"
         )
         resp = await safe_request(self._client, url, AUTOHOME_HEADERS, platform="autohome", timeout=10)
         if resp is None:
@@ -393,13 +393,17 @@ class AutohomeScraper:
             if data.get("returncode") != 0 or not data.get("result"):
                 return [], url, resp_text, proxy_ip
             specs = []
-            for item in data["result"].get("list", []):
-                specs.append({
-                    "spec_id": item.get("specid"),
-                    "spec_name": item.get("specname", ""),
-                    "news_price": item.get("minNewsprice") or 0,
-                    "original_price": item.get("minOriginalprice") or 0,
-                })
+            result = data["result"]
+            # result 可能是 [{groupName, list: [...]}] 分组结构，也可能是 {list: [...]}
+            groups = result if isinstance(result, list) else [result]
+            for group in groups:
+                for item in group.get("list", []):
+                    specs.append({
+                        "spec_id": item.get("specId") or item.get("specid"),
+                        "spec_name": item.get("specName") or item.get("specname", ""),
+                        "news_price": item.get("newsPrice") or item.get("minNewsprice") or 0,
+                        "original_price": item.get("fctMinPrice") or item.get("minOriginalprice") or 0,
+                    })
             return specs, url, resp_text, proxy_ip
         except Exception:
             return [], url, resp_text, proxy_ip
