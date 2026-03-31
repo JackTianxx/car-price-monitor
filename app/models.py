@@ -129,6 +129,8 @@ class DealerPrice(Base):
         Index("ix_dp_series_id", "series_id"),
         Index("ix_dp_dealer_id", "dealer_id"),
         Index("ix_dp_crawl_date_price_level", "crawl_date", "price_level"),
+        Index("ix_dp_dealer_crawl_date", "dealer_id", "crawl_date"),
+        Index("ix_dp_spec_dealer", "spec_id", "dealer_id"),
     )
 
 
@@ -196,29 +198,6 @@ class AhDealer(Base):
     )
 
 
-class AhPrice(Base):
-    """汽车之家 - 平台报价表"""
-    __tablename__ = "origin_ah_price"
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    crawl_date = Column(Date, nullable=False, comment="采集日期")
-    series_id = Column(Integer, nullable=False, comment="车系ID")
-    ah_spec_id = Column(Integer, nullable=False, comment="汽车之家 specId")
-    ah_dealer_id = Column(Integer, nullable=False, comment="汽车之家 dealerId")
-    province_id = Column(Integer, comment="省份行政编码")
-    ah_city_id = Column(Integer, comment="汽车之家 cityId（对应 city.ah_city_id）")
-    dealer_price = Column(Float, comment="经销商报价（万元）")
-    guide_price = Column(Float, comment="指导价（万元）")
-    task_id = Column(Integer, comment="采集任务ID")
-    updated_at = Column(DateTime, default=_cn_now, onupdate=_cn_now)
-
-    __table_args__ = (
-        UniqueConstraint("task_id", "ah_spec_id", "ah_dealer_id",
-                         name="uk_origin_ah_price_task"),
-        Index("ix_origin_ah_price_date_series", "crawl_date", "series_id"),
-    )
-
-
 # ========== Platform Layer: 懂车帝 ==========
 
 class DcdCarSpec(Base):
@@ -258,28 +237,6 @@ class DcdDealer(Base):
     __table_args__ = (
         UniqueConstraint("task_id", "dcd_dealer_id", name="uk_origin_dcd_dealer_task"),
         Index("ix_origin_dcd_dealer_city", "city"),
-    )
-
-
-class DcdPrice(Base):
-    """懂车帝 - 平台报价表"""
-    __tablename__ = "origin_dcd_price"
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    crawl_date = Column(Date, nullable=False, comment="采集日期")
-    series_id = Column(Integer, nullable=False, comment="车系ID")
-    dcd_car_id = Column(Integer, nullable=False, comment="懂车帝 car_id")
-    dcd_dealer_id = Column(String(50), nullable=False, comment="懂车帝 dealer_id")
-    city_name = Column(String(50), nullable=False, comment="城市名")
-    price = Column(Float, comment="经销商报价（万元）")
-    discount = Column(Float, comment="优惠金额（万元）")
-    task_id = Column(Integer, comment="采集任务ID")
-    updated_at = Column(DateTime, default=_cn_now, onupdate=_cn_now)
-
-    __table_args__ = (
-        UniqueConstraint("task_id", "dcd_car_id", "dcd_dealer_id",
-                         name="uk_origin_dcd_price_task"),
-        Index("ix_origin_dcd_price_date_series", "crawl_date", "series_id"),
     )
 
 
@@ -325,27 +282,6 @@ class YcDealer(Base):
     )
 
 
-class YcPrice(Base):
-    """易车网 - 平台报价表"""
-    __tablename__ = "origin_yc_price"
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    crawl_date = Column(Date, nullable=False, comment="采集日期")
-    series_id = Column(Integer, nullable=False, comment="车系ID")
-    yc_car_id = Column(Integer, nullable=False, comment="易车网 carId")
-    yc_dealer_id = Column(String(50), nullable=False, comment="易车网 dealer_id")
-    yc_city_id = Column(Integer, nullable=False, comment="易车网城市ID")
-    price = Column(Float, comment="经销商报价（万元）")
-    task_id = Column(Integer, comment="采集任务ID")
-    updated_at = Column(DateTime, default=_cn_now, onupdate=_cn_now)
-
-    __table_args__ = (
-        UniqueConstraint("task_id", "yc_car_id", "yc_dealer_id", "yc_city_id",
-                         name="uk_origin_yc_price_task"),
-        Index("ix_origin_yc_price_date_series", "crawl_date", "series_id"),
-    )
-
-
 # ========== 监控表 ==========
 
 class ApiCallLog(Base):
@@ -377,4 +313,5 @@ class ApiCallLog(Base):
         Index("ix_acl_task_platform", "task_id", "platform"),
         Index("ix_acl_task_success", "task_id", "success"),
         Index("ix_acl_created_at", "created_at"),
+        Index("ix_acl_task_api_city", "task_id", "api_name", "city"),
     )

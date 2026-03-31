@@ -65,6 +65,14 @@ def _migrate_add_columns(eng):
         "ALTER TABLE api_call_log ADD COLUMN parent_log_id BIGINT DEFAULT NULL COMMENT '重试关联的首次日志ID'",
         "ALTER TABLE api_call_log ADD COLUMN proxy_ip VARCHAR(64) DEFAULT NULL COMMENT '代理IP(脱敏)'",
         "CREATE INDEX ix_acl_city ON api_call_log(task_id, city)",
+        # --- 2026-03-31: 查询优化索引 ---
+        "CREATE INDEX ix_dp_dealer_crawl_date ON dealer_price(dealer_id, crawl_date)",
+        "CREATE INDEX ix_dp_spec_dealer ON dealer_price(spec_id, dealer_id)",
+        "CREATE INDEX ix_acl_task_api_city ON api_call_log(task_id, api_name, city)",
+        # --- 2026-03-31: 删除 origin_price 表（架构重构：dealer×series 维度） ---
+        "DROP TABLE IF EXISTS origin_ah_price",
+        "DROP TABLE IF EXISTS origin_dcd_price",
+        "DROP TABLE IF EXISTS origin_yc_price",
     ]
     with eng.connect() as conn:
         for sql in migrations:
@@ -123,6 +131,12 @@ async def startup_auto_discover():
         logger.warning(f"[Startup] 自动发现跳过: {e}")
     finally:
         db.close()
+
+@app.on_event("shutdown")
+async def shutdown_cleanup():
+    """应用退出时关闭代理池Transport，释放TCP连接"""
+    from app.scrapers.base import shutdown_pool_transport
+    await shutdown_pool_transport()
 
 # 挂载静态资源目录（前端 HTML/CSS/JS）
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
