@@ -11,13 +11,13 @@ import random
 import logging
 import time as _time
 
-from app.models import CarSeries, AhCarSpec, City
+from app.models import CarSeries, AhCarSpec, City, Dealer, CarSpec
 from app.scrapers.base import (
     safe_request, get_breaker, create_shared_client, AUTOHOME_HEADERS, _cn_today,
 )
 from app.scrapers.db_ops import (
     upsert_ah_spec, deactivate_ah_missing,
-    upsert_ah_dealer, upsert_ah_price,
+    upsert_ah_dealer, upsert_dealer_price,
     log_api_call,
 )
 
@@ -49,15 +49,14 @@ class AutohomeScraper:
             if "prices" in phases:
                 db = self.db_factory()
                 try:
-                    cities = db.query(City).filter(
-                        City.is_active == True,
-                        City.ah_city_id.isnot(None),
+                    all_dealers = db.query(Dealer).filter(
+                        Dealer.autohome_dealer_id.isnot(None),
+                        Dealer.is_active == True,
                     ).all()
                 finally:
                     db.close()
-                # series 并行：所有车系同时采集
                 tasks = [
-                    self.fetch_prices(series, cities)
+                    self.fetch_prices(series, all_dealers)
                     for series in series_list if series.autohome_id
                 ]
                 results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -71,7 +70,7 @@ class AutohomeScraper:
         db = self.db_factory()
         start = _time.monotonic()
         try:
-            specs, url, resp_text = await self._api_get_specs(series.autohome_id)
+            specs, url, resp_text, proxy_ip = await self._api_get_specs(series.autohome_id)
             duration = int((_time.monotonic() - start) * 1000)
 
             if specs is None:
@@ -80,7 +79,7 @@ class AutohomeScraper:
                     "specs", url=url or "", success=False,
                     error_type="timeout", error_msg="spec API 请求失败",
                     response_body=resp_text,
-                    duration_ms=duration,
+                    duration_ms=duration, proxy_ip=proxy_ip,
                 )
                 return 0
 
@@ -88,7 +87,7 @@ class AutohomeScraper:
                 self.db_factory, self.task_id, "autohome", series.id,
                 "specs", url=url or "", success=True, http_status=200,
                 response_body=resp_text,
-                duration_ms=duration,
+                duration_ms=duration, proxy_ip=proxy_ip,
             )
 
             for spec in specs:
@@ -111,8 +110,8 @@ class AutohomeScraper:
         finally:
             db.close()
 
-    async def _api_get_specs(self, series_id: int) -> tuple[list[dict] | None, str, str]:
-        """返回 (在售车型列表, url, resp_text)。None 表示请求失败"""
+    async def _api_get_specs(self, series_id: int) -> tuple[list[dict] | None, str, str, str | None]:
+        """返回 (在售车型列表, url, resp_text, proxy_ip)。None 表示请求失败"""
         url = (
             f"https://www.autohome.com.cn/web-main/car/series/getspeclistresponse"
             f"?seriesid={series_id}&tagid=1&tagname=&cityid=0"
@@ -120,14 +119,15 @@ class AutohomeScraper:
         resp = await safe_request(self._client, url, AUTOHOME_HEADERS,
                                   platform="autohome", timeout=10)
         if resp is None:
-            return None, url, ""
+            return None, url, "", None
+        proxy_ip = getattr(resp, "_proxy_ip", None)
         resp_text = resp.text
         try:
             data = resp.json()
         except Exception:
-            return None, url, resp_text
+            return None, url, resp_text, proxy_ip
         if data.get("returncode") != 0 or not data.get("result"):
-            return [], url, resp_text
+            return [], url, resp_text, proxy_ip
         specs = []
         specinfo = data["result"].get("specinfo", {})
         for yeargroup in specinfo.get("speclist", []):
@@ -142,7 +142,7 @@ class AutohomeScraper:
                         "guide_price": spec.get("minprice", 0),
                         "state": state,
                     })
-        return specs, url, resp_text
+        return specs, url, resp_text, proxy_ip
 
     # ---------- Dealer 采集 ----------
 
@@ -175,7 +175,7 @@ class AutohomeScraper:
             db = self.db_factory()
             start = _time.monotonic()
             try:
-                items, url, resp_text = await self._api_get_dealers(series.autohome_id, province_id)
+                items, url, resp_text, proxy_ip = await self._api_get_dealers(series.autohome_id, province_id)
                 duration = int((_time.monotonic() - start) * 1000)
                 params = json.dumps({"seriesId": series.autohome_id, "provinceId": province_id})
 
@@ -184,7 +184,7 @@ class AutohomeScraper:
                         self.db_factory, self.task_id, "autohome", series.id,
                         "dealers", url=url or "", request_params=params,
                         success=False, error_type="timeout", error_msg="经销商API请求失败",
-                        response_body=resp_text, duration_ms=duration,
+                        response_body=resp_text, duration_ms=duration, proxy_ip=proxy_ip,
                     )
                     return 0
 
@@ -192,7 +192,7 @@ class AutohomeScraper:
                     self.db_factory, self.task_id, "autohome", series.id,
                     "dealers", url=url or "", request_params=params,
                     success=True, http_status=200,
-                    response_body=resp_text, duration_ms=duration,
+                    response_body=resp_text, duration_ms=duration, proxy_ip=proxy_ip,
                 )
 
                 count = 0
@@ -216,12 +216,13 @@ class AutohomeScraper:
             finally:
                 db.close()
 
-    async def _api_get_dealers(self, series_id: int, province_id: int) -> tuple[list[dict] | None, str, str]:
-        """按车系+省份查经销商列表。返回 (经销商列表, url, first_resp_text)"""
+    async def _api_get_dealers(self, series_id: int, province_id: int) -> tuple[list[dict] | None, str, str, str | None]:
+        """按车系+省份查经销商列表。返回 (经销商列表, url, first_resp_text, proxy_ip)"""
         dealers = []
         page = 1
         first_url = ""
         first_resp_text = ""
+        first_proxy_ip = None
         while True:
             url = (
                 f"https://autoapi.autohome.com.cn/jxsjs/ics/yhz/dealerlq/v1/dealerlist/list/"
@@ -233,9 +234,10 @@ class AutohomeScraper:
                 first_url = url
             resp = await safe_request(self._client, url, AUTOHOME_HEADERS, platform="autohome")
             if resp is None:
-                return (None if page == 1 else dealers), first_url, first_resp_text
+                return (None if page == 1 else dealers), first_url, first_resp_text, first_proxy_ip
             if page == 1:
                 first_resp_text = resp.text
+                first_proxy_ip = getattr(resp, "_proxy_ip", None)
             try:
                 data = resp.json()
             except Exception:
@@ -261,52 +263,52 @@ class AutohomeScraper:
                 break
             page += 1
             await asyncio.sleep(random.uniform(0.05, 0.1))
-        return dealers, first_url, first_resp_text
+        return dealers, first_url, first_resp_text, first_proxy_ip
 
-    # ---------- Price 采集 ----------
+    # ---------- Price 采集（dealer×series 维度） ----------
 
-    async def fetch_prices(self, series: CarSeries, cities: list) -> int:
-        """采集报价：spec × city 全量并发，写入 ah_dealer + ah_price"""
+    async def fetch_prices(self, series: CarSeries, all_dealers: list) -> int:
+        """遍历 unified dealer，调用 getdealerspeclist 获取全车型报价"""
         db = self.db_factory()
         try:
-            ah_specs = db.query(AhCarSpec).filter(
-                AhCarSpec.series_id == series.id,
-                AhCarSpec.is_active == True,
-            ).all()
+            spec_map = {}
+            for s in db.query(CarSpec).filter(
+                CarSpec.series_id == series.id,
+                CarSpec.autohome_spec_id.isnot(None),
+            ).all():
+                spec_map[s.autohome_spec_id] = s.id
         finally:
             db.close()
 
-        if not ah_specs:
-            logger.info(f"[AH prices] {series.name}: 无在售车型，跳过")
-            return 0
+        dealers = [d for d in all_dealers if d.autohome_dealer_id]
 
+        retry_queue = []
         tasks = [
-            self._fetch_one_city(series, spec, city)
-            for spec in ah_specs
-            for city in cities
+            self._fetch_dealer_prices(series, dealer, spec_map, retry_queue)
+            for dealer in dealers
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
         total = sum(r for r in results if isinstance(r, int))
 
-        # 补采失败的请求
-        if self._retry_queue:
-            failed = self._retry_queue.copy()
-            self._retry_queue.clear()
-            logger.info(f"[AH prices] {series.name}: 补采 {len(failed)} 个失败请求")
-            retry_tasks = [self._fetch_one_city(s, sp, c) for s, sp, c in failed]
+        for round_num in range(3):
+            if not retry_queue:
+                break
+            failed = retry_queue.copy()
+            retry_queue.clear()
+            logger.info(f"[AH prices] {series.name}: 补采第{round_num+1}轮 {len(failed)} 个请求")
+            retry_tasks = [self._fetch_dealer_prices(s, d, sm, retry_queue) for s, d, sm in failed]
             retry_results = await asyncio.gather(*retry_tasks, return_exceptions=True)
             retry_ok = sum(r for r in retry_results if isinstance(r, int))
             total += retry_ok
-            still_failed = len(self._retry_queue)
-            if still_failed:
-                logger.warning(f"[AH prices] {series.name}: 补采后仍有 {still_failed} 个请求失败")
-            self._retry_queue.clear()
+            if len(retry_queue) >= len(failed):
+                logger.warning(f"[AH prices] {series.name}: 补采第{round_num+1}轮无改善，停止")
+                break
 
-        logger.info(f"[AH prices] {series.name}: {total} 条报价（{len(cities)} 城×{len(ah_specs)} 车型）")
+        logger.info(f"[AH prices] {series.name}: {total} 条报价（{len(dealers)} 经销商）")
         return total
 
-    async def _fetch_one_city(self, series: CarSeries, spec: AhCarSpec, city: City) -> int:
-        """按城市查询，写入 ah_dealer + ah_price"""
+    async def _fetch_dealer_prices(self, series: CarSeries, dealer, spec_map: dict, retry_queue: list) -> int:
+        """单个经销商的报价采集"""
         async with self.sem:
             if self.breaker.is_open:
                 self.breaker.record_skip()
@@ -314,138 +316,90 @@ class AutohomeScraper:
             db = self.db_factory()
             start = _time.monotonic()
             try:
-                city_id = city.ah_city_id
-                province_id = city.province_id or 0
-                items, url, resp_text = await self._api_get_prices(
-                    spec.ah_spec_id, province_id, city_id=city_id
+                items, url, resp_text, proxy_ip = await self._api_get_dealer_speclist(
+                    dealer.autohome_dealer_id, series.autohome_id
                 )
                 duration = int((_time.monotonic() - start) * 1000)
+                params = json.dumps({"dealerId": dealer.autohome_dealer_id, "seriesId": series.autohome_id})
 
-                params = json.dumps({"specId": spec.ah_spec_id, "cityId": city_id, "provinceId": province_id})
                 if items is None:
                     log_api_call(
                         self.db_factory, self.task_id, "autohome", series.id,
-                        "prices", url=url or "",
-                        request_params=params,
+                        "prices", url=url or "", request_params=params,
                         success=False, error_type="timeout",
-                        error_msg="价格API请求失败",
-                        response_body=resp_text,
-                        duration_ms=duration,
-                        city=city.name,
+                        error_msg="dealer报价API请求失败",
+                        response_body=resp_text, duration_ms=duration, proxy_ip=proxy_ip,
                     )
-                    self._retry_queue.append((series, spec, city))
+                    retry_queue.append((series, dealer, spec_map))
                     return 0
+
                 if not items:
                     log_api_call(
                         self.db_factory, self.task_id, "autohome", series.id,
-                        "prices", url=url or "",
-                        request_params=params,
-                        success=True, http_status=200,
-                        error_type="empty_data",
-                        response_body=resp_text,
-                        duration_ms=duration,
-                        city=city.name,
+                        "prices", url=url or "", request_params=params,
+                        success=True, http_status=200, error_type="empty_data",
+                        response_body=resp_text, duration_ms=duration, proxy_ip=proxy_ip,
                     )
                     return 0
 
                 log_api_call(
                     self.db_factory, self.task_id, "autohome", series.id,
-                    "prices", url=url or "",
-                    request_params=params,
+                    "prices", url=url or "", request_params=params,
                     success=True, http_status=200,
-                    response_body=resp_text,
-                    duration_ms=duration,
-                    city=city.name,
+                    response_body=resp_text, duration_ms=duration, proxy_ip=proxy_ip,
                 )
 
                 today = _cn_today()
                 count = 0
                 for item in items:
-                    if not item.get("dealer_id"):
-                        continue
-                    # 过滤跨城推荐：dealer所属cityId必须匹配请求城市
-                    if item.get("dealer_city_id") and item["dealer_city_id"] != city_id:
-                        continue
+                    ah_spec_id = item.get("spec_id")
                     news_p = item.get("news_price", 0)
                     orig_p = item.get("original_price", 0)
                     if not news_p and not orig_p:
                         continue
                     d_price = round(news_p / 10000, 2) if news_p else None
                     guide = round(orig_p / 10000, 2) if orig_p else None
+                    disc = round(guide - d_price, 2) if guide and d_price and guide > d_price else None
 
-                    upsert_ah_dealer(
-                        db, self.task_id, item["dealer_id"], item["dealer_name"],
-                        item.get("province", ""),
-                        item.get("city", ""),
-                        item.get("dealer_type", "4S店"),
-                        address=item.get("address", ""),
-                    )
-                    upsert_ah_price(
-                        db, today, self.task_id, series.id,
-                        spec.ah_spec_id, item["dealer_id"],
-                        province_id, d_price, guide,
-                        ah_city_id=city_id,
+                    spec_id = spec_map.get(ah_spec_id, 0)
+                    upsert_dealer_price(
+                        db, today, dealer.id, series.id,
+                        spec_id, "autohome", d_price, guide, disc,
                     )
                     count += 1
                 db.commit()
                 return count
             except Exception as e:
                 db.rollback()
-                logger.error(f"[AH _fetch_one] {series.name} spec={spec.ah_spec_id} city={city.name}: {e}")
+                logger.error(f"[AH _fetch_dealer_prices] {series.name} dealer={dealer.autohome_dealer_id}: {e}")
                 self.breaker.record_failure()
                 return 0
             finally:
                 db.close()
 
-    async def _api_get_prices(self, spec_id: int, province_id: int, city_id: int = 0) -> tuple[list[dict] | None, str, str]:
-        """返回 (经销商报价列表, url, first_resp_text)。None=请求失败，[]=无数据"""
-        dealers = []
-        page = 1
-        first_url = ""
-        first_resp_text = ""
-        while True:
-            url = (
-                f"https://autoapi.autohome.com.cn/jxsjs/ics/yhz/dealerlq/v1/dealerlist/list/"
-                f"GetDealerListSpecNew?_appid=pc&sellPhoneType=1&isNeedDealerImg=0"
-                f"&specId={spec_id}&cityId={city_id}&provinceId={province_id}"
-                f"&countyId=0&pageIndex={page}&pageSize=50&orderType=0"
-            )
-            if page == 1:
-                first_url = url
-            resp = await safe_request(self._client, url, AUTOHOME_HEADERS, platform="autohome")
-            if resp is None:
-                return (None if page == 1 else dealers), first_url, first_resp_text
-            if page == 1:
-                first_resp_text = resp.text
-            try:
-                data = resp.json()
-            except Exception:
-                break
+    async def _api_get_dealer_speclist(self, dealer_id: int, series_id: int) -> tuple[list[dict] | None, str, str, str | None]:
+        """调用 getdealerspeclist 获取经销商某车系全部车型报价"""
+        url = (
+            f"https://dealer.autohome.com.cn/api/dealerlq/car/dealercars/getdealerspeclist"
+            f"?dealerId={dealer_id}&seriesId={series_id}"
+        )
+        resp = await safe_request(self._client, url, AUTOHOME_HEADERS, platform="autohome", timeout=10)
+        if resp is None:
+            return None, url, "", None
+        proxy_ip = getattr(resp, "_proxy_ip", None)
+        resp_text = resp.text
+        try:
+            data = resp.json()
             if data.get("returncode") != 0 or not data.get("result"):
-                break
-            result = data["result"]
-            dealer_list = result.get("list", [])
-            if not dealer_list:
-                break
-            for d in dealer_list:
-                info = d.get("dealerInfoBaseOut", {})
-                news_price = d.get("minNewsPrice") or 0
-                original_price = d.get("minOriginalPrice") or 0
-                if not news_price and not original_price:
-                    continue
-                dealers.append({
-                    "dealer_id": d.get("dealerId"),
-                    "dealer_name": info.get("dealerName", ""),
-                    "province": info.get("provinceName", ""),
-                    "city": info.get("cityName", ""),
-                    "dealer_city_id": info.get("cityId"),
-                    "dealer_type": info.get("kindStr", "4S店"),
-                    "address": info.get("address", ""),
-                    "news_price": news_price,
-                    "original_price": original_price,
+                return [], url, resp_text, proxy_ip
+            specs = []
+            for item in data["result"].get("list", []):
+                specs.append({
+                    "spec_id": item.get("specid"),
+                    "spec_name": item.get("specname", ""),
+                    "news_price": item.get("minNewsprice") or 0,
+                    "original_price": item.get("minOriginalprice") or 0,
                 })
-            if page >= result.get("pagecount", 1):
-                break
-            page += 1
-            await asyncio.sleep(random.uniform(0.05, 0.1))
-        return dealers, first_url, first_resp_text
+            return specs, url, resp_text, proxy_ip
+        except Exception:
+            return [], url, resp_text, proxy_ip
