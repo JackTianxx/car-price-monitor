@@ -23,13 +23,19 @@ build/
 *.log
 logs/
 
-# 测试/截图
+# 截图（保留项目截图，排除其他）
 *.png
 *.jpg
-!docs/
+!overview.png
+!crawl-tab.png
+!prices-tab.png
 
-# Playwright
+# 临时文件（截图、Playwright缓存等）
+.tmp/
 .playwright-mcp/
 
 # Docker
 .dockerignore
+
+# 内部开发文档（不对外开放）
+docs/superpowers/

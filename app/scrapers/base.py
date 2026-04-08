@@ -3,15 +3,20 @@
 - CircuitBreaker: 平台级熔断器
 - AdaptiveRateLimiter: 自适应限速
 - safe_request: 带重试/反爬检测的请求封装
+- AsyncProxyPoolTransport: 代理IP池 Transport（每IP一个连接池）
 - 全局注册表: get_breaker / get_limiter / reset_all
 - 平台认证常量和请求头
 """
 import os
+import re
 import httpx
 import asyncio
 import random
 import logging
 import time as _time
+import contextvars
+from dataclasses import dataclass
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 
 logger = logging.getLogger(__name__)
@@ -37,10 +42,10 @@ USER_AGENTS = [
 
 # ========== 平台认证配置 ==========
 
-AUTOHOME_AUTH = os.getenv("AUTOHOME_AUTH", "Basic Y2FyLXBjLW5leHRqc3lJNndab292Om5HM2RsNU5uUHZZRA==")
-YICHE_PC_ENCRYPT_KEY = os.getenv("YICHE_SIGN_KEY", "19DDD1FBDFF065D3A4DA777D2D7A81EC")
-YICHE_PC_CID = os.getenv("YICHE_CID", "508")
-YICHE_AES_KEY = os.getenv("YICHE_AES_KEY", "20mk22w01y12ss1q")
+AUTOHOME_AUTH = os.getenv("AUTOHOME_AUTH", "")
+YICHE_PC_ENCRYPT_KEY = os.getenv("YICHE_SIGN_KEY", "")
+YICHE_PC_CID = os.getenv("YICHE_CID", "508")   # 公开参数，保留
+YICHE_AES_KEY = os.getenv("YICHE_AES_KEY", "")
 DONGCHEDI_AID = os.getenv("DONGCHEDI_AID", "1839")
 
 # 代理配置
@@ -49,56 +54,254 @@ DONGCHEDI_AID = os.getenv("DONGCHEDI_AID", "1839")
 PROXY_URL = os.getenv("PROXY_URL", "")
 PROXY_API = os.getenv("PROXY_API", "")
 
-# 私密代理IP池（池内轮换 + 整批过期刷新）
-_proxy_pool: list[str] = []
-_proxy_index = 0
-_proxy_lock = asyncio.Lock()
-_proxy_last_fetch = 0.0  # 上次拉取时间戳（也是池内IP的起始时间）
-_PROXY_POOL_TTL = 55  # 整批IP的存活时间（秒），超过后拉新批次（应 < IP有效期）
-_PROXY_FETCH_INTERVAL = 5  # 拉取API最小间隔（防刷）
+_current_proxy_ip: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "_current_proxy_ip", default=None
+)
+
+_IP_PORT_RE = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d+")
 
 
-def _is_tunnel_mode() -> bool:
-    """隧道模式：有 PROXY_URL 但没有 PROXY_API（固定代理地址，每请求自动换IP）"""
-    return bool(PROXY_URL) and not bool(PROXY_API)
+def _parse_proxy_line(line: str) -> dict | None:
+    """解析代理行。支持格式:
+    - ip:port,user:pass,ttl_seconds  (f_auth=1 & f_et=1)
+    - ip:port:user:pass               (f_auth=1, 无f_et)
+    - ip:port                          (无认证)
+    返回 {"url": "http://...", "expire_at": timestamp} 或 None
+    """
+    now = _time.time()
+    parts = line.split(",")
+
+    if len(parts) >= 3 and _IP_PORT_RE.match(parts[0].strip()):
+        # 格式: ip:port,user:pass,ttl_seconds
+        addr = parts[0].strip()
+        auth = parts[1].strip()
+        try:
+            ttl = int(parts[2].strip())
+        except ValueError:
+            ttl = 60
+        ip, port = addr.split(":", 1)
+        if ":" in auth:
+            user, pwd = auth.split(":", 1)
+            url = f"http://{user}:{pwd}@{ip}:{port}"
+        else:
+            url = f"http://{ip}:{port}"
+        return {"url": url, "expire_at": now + ttl - 5}  # 提前5秒过期，安全余量
+
+    if len(parts) == 1:
+        # 无逗号，尝试旧格式 ip:port:user:pass
+        colons = line.split(":")
+        if len(colons) == 4:
+            ip, port, user, pwd = colons
+            url = f"http://{user}:{pwd}@{ip}:{port}"
+            return {"url": url, "expire_at": now + 55}
+        elif len(colons) == 2:
+            url = f"http://{line}"
+            return {"url": url, "expire_at": now + 55}
+
+    return None
+
+
+@dataclass
+class ProxySlot:
+    """单个代理IP槽位"""
+    url: str
+    transport: httpx.AsyncHTTPTransport
+    expire_at: float
+    success_count: int = 0
+    fail_count: int = 0
+    consecutive_fails: int = 0
+    active_requests: int = 0
+    is_dead: bool = False
+
+
+# ========== 代理IP池 Transport ==========
+
+_POOL_NUM = 1  # 单IP粘性模式：一次只取1个
+_POOL_FETCH_INTERVAL = 2  # 拉取间隔（秒）
+
+
+class AsyncProxyPoolTransport(httpx.AsyncBaseTransport):
+    """单IP粘性代理：取一个IP用到死，报错就换下一个"""
+
+    def __init__(self, api_url: str, num: int = _POOL_NUM):
+        self._api_url = api_url.replace("num=20", f"num={num}")
+        self._slot: ProxySlot | None = None
+        self._lock = asyncio.Lock()
+        self._last_fetch = 0.0
+        self._total_fetched = 0
+        self._total_success = 0
+        self._total_fail = 0
+        self._closed = False
+
+    async def aclose(self):
+        pass
+
+    async def shutdown(self):
+        self._closed = True
+        if self._slot:
+            try:
+                await self._slot.transport.aclose()
+            except Exception:
+                pass
+            self._slot = None
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        # 内部重试1次：IP死后自动拿新IP重试，不浪费上层的重试机会
+        for _retry in range(2):
+            slot = await self._get_or_fetch_slot()
+            if slot is None:
+                raise ProxyUnavailableError("代理池无可用IP")
+            # 请求前就设置 proxy IP，这样失败日志也能显示正确的 IP
+            _current_proxy_ip.set(mask_proxy_ip(slot.url))
+            try:
+                response = await slot.transport.handle_async_request(request)
+                if response.status_code in (403, 429, 407):
+                    slot.fail_count += 1
+                    self._total_fail += 1
+                    self._mark_dead(slot, "HTTP " + str(response.status_code))
+                    raise httpx.ProxyError(f"Proxy blocked: HTTP {response.status_code}")
+                slot.success_count += 1
+                slot.consecutive_fails = 0
+                self._total_success += 1
+                return response
+            except Exception as exc:
+                # 捕获所有传输层异常（httpx.TransportError + anyio.ClosedResourceError 等）
+                if isinstance(exc, httpx.HTTPStatusError):
+                    raise  # HTTP 业务错误不在这里处理
+                slot.consecutive_fails += 1
+                slot.fail_count += 1
+                self._total_fail += 1
+                is_conn_broken = not isinstance(exc, httpx.TimeoutException)
+                if slot.consecutive_fails >= 2 or is_conn_broken:
+                    self._mark_dead(slot, type(exc).__name__)
+                if _retry == 0 and slot.is_dead:
+                    continue  # IP 死了，立刻用新 IP 重试一次
+                raise
+
+    async def _get_or_fetch_slot(self) -> ProxySlot | None:
+        """获取当前IP，过期或死亡则拉新的"""
+        now = _time.time()
+        if self._slot and not self._slot.is_dead and self._slot.expire_at > now + 5:
+            return self._slot
+        # 需要换IP
+        async with self._lock:
+            # double-check
+            now = _time.time()
+            if self._slot and not self._slot.is_dead and self._slot.expire_at > now + 5:
+                return self._slot
+            await self._fetch_one()
+            return self._slot
+
+    def _mark_dead(self, slot: ProxySlot, reason: str):
+        """标记IP死亡（同步，不关闭 transport——等 _fetch_one 时再关闭，避免并发请求崩溃）"""
+        if not slot.is_dead:
+            slot.is_dead = True
+            ip = mask_proxy_ip(slot.url)
+            logger.info(f"[代理] IP {ip} 失效({reason})，下次请求自动换新")
+
+    async def _fetch_one(self):
+        """从API拉取1个新IP"""
+        now = _time.time()
+        if now - self._last_fetch < _POOL_FETCH_INTERVAL:
+            await asyncio.sleep(_POOL_FETCH_INTERVAL - (now - self._last_fetch))
+        self._last_fetch = _time.time()
+        # 清理旧的
+        if self._slot:
+            try:
+                await self._slot.transport.aclose()
+            except Exception:
+                pass
+            self._slot = None
+        try:
+            async with httpx.AsyncClient(timeout=10) as c:
+                resp = await c.get(self._api_url)
+                text = resp.text.strip()
+            first_line = text.split("\n")[0].strip()
+            if not _IP_PORT_RE.match(first_line):
+                logger.error(f"[代理] API返回异常: {text[:120]}")
+                return
+            parsed = _parse_proxy_line(first_line)
+            if not parsed:
+                return
+            transport = httpx.AsyncHTTPTransport(proxy=parsed["url"])
+            self._slot = ProxySlot(
+                url=parsed["url"],
+                transport=transport,
+                expire_at=parsed["expire_at"],
+            )
+            self._total_fetched += 1
+            ip = mask_proxy_ip(parsed["url"])
+            ttl = int(parsed["expire_at"] - _time.time())
+            logger.info(f"[代理] 新IP {ip}，TTL={ttl}s，累计拉取{self._total_fetched}")
+        except Exception as e:
+            logger.warning(f"[代理] 拉取失败: {e}")
+
+    def stats(self) -> dict:
+        now = _time.time()
+        alive = 1 if self._slot and not self._slot.is_dead and self._slot.expire_at > now else 0
+        total_s = self._total_success
+        total_f = self._total_fail
+        total = total_s + total_f
+        current_ip = mask_proxy_ip(self._slot.url) if self._slot and not self._slot.is_dead else None
+        ttl = int(self._slot.expire_at - now) if self._slot and self._slot.expire_at > now else 0
+        return {
+            "mode": "sticky_proxy",
+            "alive": alive,
+            "current_ip": current_ip,
+            "ttl": ttl,
+            "total_fetched": self._total_fetched,
+            "total_success": total_s,
+            "total_fail": total_f,
+            "fail_rate": f"{total_f / total * 100:.2f}%" if total > 0 else "0%",
+        }
+
+
+_pool_transport: AsyncProxyPoolTransport | None = None
+
+
+def get_proxy_status() -> dict:
+    """获取代理池当前状态，供 API 层展示"""
+    if not PROXY_API and not PROXY_URL:
+        return {"mode": "direct", "status": "ok", "detail": "未配置代理，直连模式"}
+    if PROXY_API and _pool_transport:
+        s = _pool_transport.stats()
+        s["detail"] = (
+            f"粘性代理，当前IP={s.get('current_ip','无')}，TTL={s.get('ttl',0)}s，"
+            f"累计拉取{s['total_fetched']}个"
+        )
+        s["status"] = "ok" if s["alive"] else "warning"
+        return s
+    if PROXY_API:
+        return {"mode": "sticky_proxy", "status": "idle", "detail": "代理未初始化（等待首次采集）"}
+    return {"mode": "tunnel", "status": "ok", "detail": "隧道代理模式"}
+
+
+def get_pool_transport_stats() -> dict | None:
+    """获取代理池 Transport 详细统计（供监控API）"""
+    if _pool_transport:
+        return _pool_transport.stats()
+    return None
+
+
+async def shutdown_pool_transport():
+    """关闭代理池 Transport（应用退出时调用）"""
+    global _pool_transport
+    if _pool_transport:
+        await _pool_transport.shutdown()
+        _pool_transport = None
 
 
 def create_shared_client(timeout: int = 15) -> httpx.AsyncClient:
-    """创建共享 httpx client（隧道模式带代理，否则不带）"""
-    proxy = PROXY_URL if _is_tunnel_mode() else None
-    return httpx.AsyncClient(proxy=proxy, timeout=timeout)
+    """创建共享 httpx client（IP池模式使用全局 Transport，隧道模式带代理，否则直连）"""
+    global _pool_transport
+    if PROXY_API:
+        if not _pool_transport:
+            _pool_transport = AsyncProxyPoolTransport(api_url=PROXY_API, num=_POOL_NUM)
+        return httpx.AsyncClient(transport=_pool_transport, timeout=timeout)
+    elif PROXY_URL:
+        return httpx.AsyncClient(proxy=PROXY_URL, timeout=timeout)
+    return httpx.AsyncClient(timeout=timeout)
 
-
-def _parse_proxy_line(line: str) -> str:
-    """解析代理行：支持 ip:port 和 ip:port:user:pass 两种格式"""
-    parts = line.split(":")
-    if len(parts) == 4:
-        ip, port, user, pwd = parts
-        return f"http://{user}:{pwd}@{ip}:{port}"
-    return f"http://{line}"
-
-
-async def _fetch_proxy_pool():
-    """从代理API拉取IP列表，填充池"""
-    global _proxy_pool, _proxy_index, _proxy_last_fetch
-    if not PROXY_API:
-        return
-    now = _time.time()
-    if now - _proxy_last_fetch < _PROXY_FETCH_INTERVAL and _proxy_pool:
-        return
-    try:
-        async with httpx.AsyncClient(timeout=10) as c:
-            resp = await c.get(PROXY_API)
-            lines = [l.strip() for l in resp.text.strip().split("\n") if l.strip()]
-            if lines and ":" in lines[0]:
-                pool = [_parse_proxy_line(l) for l in lines]
-                random.shuffle(pool)  # 打散，避免多实例取到相同顺序
-                _proxy_pool = pool
-                _proxy_index = 0
-                _proxy_last_fetch = now
-                logger.info(f"[代理池] 拉取 {len(_proxy_pool)} 个IP")
-    except Exception as e:
-        logger.warning(f"[代理池] 拉取失败: {e}")
 
 AUTOHOME_HEADERS = {
     "Accept": "application/json",
@@ -244,6 +447,9 @@ def reset_all():
     """重置所有熔断器和限速器（新任务开始时调用）"""
     _breakers.clear()
     _limiters.clear()
+    if _pool_transport:
+        _pool_transport._total_success = 0
+        _pool_transport._total_fail = 0
 
 
 # ========== 异常类 ==========
@@ -256,6 +462,11 @@ class AntiCrawlError(Exception):
 
 
 class AuthExpiredError(Exception):
+    pass
+
+
+class ProxyUnavailableError(Exception):
+    """代理不可用异常，阻止直连"""
     pass
 
 
@@ -277,49 +488,14 @@ def _check_auth_error(platform: str, body: dict, url: str):
 
 # ========== HTTP 请求封装 ==========
 
-async def _get_proxy() -> str | None:
-    """获取代理地址：池内20个IP轮流用(round-robin)，整批过期后拉新批次"""
-    global _proxy_index, _proxy_last_fetch
-    if PROXY_API:
-        async with _proxy_lock:
-            now = _time.time()
-            # 整批IP过期（超过TTL）或池空 → 拉新批次
-            pool_expired = _proxy_pool and (now - _proxy_last_fetch > _PROXY_POOL_TTL)
-            if not _proxy_pool or pool_expired:
-                _proxy_last_fetch = 0
-                await _fetch_proxy_pool()
-            if _proxy_pool:
-                # round-robin：在池内循环取，不消耗新IP
-                proxy = _proxy_pool[_proxy_index % len(_proxy_pool)]
-                _proxy_index = (_proxy_index + 1) % len(_proxy_pool)
-                return proxy
-    return PROXY_URL or None
-
-
-async def _rotate_proxy():
-    """强制移除当前出问题的IP（被封/超时时调用）"""
-    global _proxy_index, _proxy_last_fetch
-    async with _proxy_lock:
-        if _proxy_pool and len(_proxy_pool) > 1:
-            # 移除刚用过的那个IP（index已+1，所以是前一个）
-            bad_idx = (_proxy_index - 1) % len(_proxy_pool)
-            _proxy_pool.pop(bad_idx)
-            if _proxy_index > bad_idx:
-                _proxy_index -= 1
-            _proxy_index = _proxy_index % len(_proxy_pool) if _proxy_pool else 0
-            logger.debug(f"[代理池] 移除失效IP，剩余 {len(_proxy_pool)} 个")
-        elif _proxy_pool:
-            # 只剩1个IP也坏了，强制拉新
-            _proxy_last_fetch = 0
-            await _fetch_proxy_pool()
-
-
 async def safe_request(
     client: httpx.AsyncClient, url: str, headers: dict,
     timeout: int = 15, max_retries: int = 3, follow_redirects: bool = False,
     platform: str = "",
 ) -> httpx.Response | None:
-    """带重试、反爬检测、熔断器和自适应限速的请求封装"""
+    """带重试、反爬检测、熔断器和自适应限速的请求封装。
+    成功时在 resp 上附加 resp._proxy_ip（脱敏后的代理IP），供日志记录。
+    """
     breaker = get_breaker(platform) if platform else None
     limiter = get_limiter(platform) if platform else None
 
@@ -332,39 +508,30 @@ async def safe_request(
         await limiter.wait()
 
     headers = {**headers, "User-Agent": random.choice(USER_AGENTS)}
-    _last_was_anticrawl = False  # 追踪最后一次失败是否为反爬
+
     for attempt in range(max_retries):
         try:
-            proxy = await _get_proxy()
-            if proxy and not _is_tunnel_mode():
-                # IP池模式：每次请求新建 client 以获取不同IP
-                async with httpx.AsyncClient(proxy=proxy) as proxy_client:
-                    resp = await proxy_client.get(url, headers=headers, timeout=timeout,
-                                                   follow_redirects=follow_redirects)
-            else:
-                # 隧道模式或无代理：复用调用方传入的 client
-                resp = await client.get(url, headers=headers, timeout=timeout,
-                                        follow_redirects=follow_redirects)
-            if resp.status_code == 407:
-                # 代理认证失败，强制换IP重试
-                logger.warning(f"[代理407] 认证失败，换IP重试 attempt={attempt}")
-                await _rotate_proxy()
-                continue
+            resp = await client.get(
+                url, headers=headers, timeout=timeout,
+                follow_redirects=follow_redirects,
+            )
+            resp._proxy_ip = _current_proxy_ip.get()
+
             if resp.status_code == 401:
                 logger.error(f"[认证失效] HTTP 401 @ {url}")
                 if breaker:
                     for _ in range(breaker.fail_threshold):
                         breaker.record_failure()
                 return None
+
             if resp.status_code in (403, 429):
-                _last_was_anticrawl = True
                 if limiter:
                     limiter.on_rate_limited()
-                await _rotate_proxy()  # 被封，强制换IP
                 wait = (2 ** attempt) + random.uniform(1, 3)
-                logger.warning(f"[反爬] HTTP {resp.status_code} @ {url}，换IP+{wait:.1f}s 后重试")
+                logger.warning(f"[反爬] HTTP {resp.status_code} @ {url}，{wait:.1f}s 后重试")
                 await asyncio.sleep(wait)
                 continue
+
             if resp.status_code == 200 and platform:
                 try:
                     body = resp.json()
@@ -377,48 +544,59 @@ async def safe_request(
                     return None
                 except Exception:
                     pass
+
             if resp.status_code >= 500:
                 wait = (2 ** attempt) + random.uniform(0.5, 1.5)
                 await asyncio.sleep(wait)
                 continue
+
             if breaker:
                 breaker.record_success()
             if limiter:
                 limiter.on_success()
             return resp
-        except (httpx.TimeoutException, httpx.ConnectError) as e:
-            await _rotate_proxy()  # 连接失败，可能IP已过期，换一个
-            wait = (2 ** attempt) + random.uniform(0.5, 1.5)
-            logger.warning(f"[网络错误] {type(e).__name__} @ {url}，换IP+{wait:.1f}s 后重试")
+
+        except ProxyUnavailableError as e:
+            wait = (2 ** attempt) + random.uniform(1, 3)
+            logger.warning(
+                f"[代理不可用] {e} @ {url}，{wait:.1f}s 后重试"
+            )
             await asyncio.sleep(wait)
-            _last_was_anticrawl = False
-            # timeout/连接错误不触发熔断（只是网络抖动，不代表被封）
-        except Exception as e:
+        except (httpx.HTTPStatusError, ValueError, KeyError) as e:
+            # 业务层错误，不重试
             logger.error(f"[请求异常] {type(e).__name__}: {e} @ {url}")
             if breaker:
                 breaker.record_failure()
             return None
+        except Exception as e:
+            # 所有网络/传输层异常统一重试（httpx.TransportError + anyio + OS 等）
+            proxy_ip = _current_proxy_ip.get()
+            wait = (2 ** attempt) + random.uniform(0.5, 1.5)
+            logger.warning(
+                f"[网络错误] {type(e).__name__} @ {url} proxy={proxy_ip}，"
+                f"{wait:.1f}s 后重试"
+            )
+            await asyncio.sleep(wait)
 
     logger.error(f"[放弃] 重试 {max_retries} 次后仍失败: {url}")
-    if breaker and _last_was_anticrawl:
-        breaker.record_failure()
     return None
 
 
 def mask_proxy_ip(proxy: str) -> str | None:
-    """代理IP脱敏：只保留前两段"""
+    """代理IP脱敏：从代理URL提取IP并只保留前两段"""
     if not proxy:
         return None
-    parts = proxy.split(":")
-    ip_parts = parts[0].split(".")
-    return f"{ip_parts[0]}.{ip_parts[1]}.x.x" if len(ip_parts) >= 3 else parts[0]
+    # 提取 host 部分：http://user:pass@1.2.3.4:port → 1.2.3.4
+    host = proxy.split("@")[-1].split(":")[0].lstrip("/")
+    ip_parts = host.split(".")
+    return f"{ip_parts[0]}.{ip_parts[1]}.x.x" if len(ip_parts) >= 3 else host
 
 
 # ========== 易车 AES 解密 ==========
 
 def yiche_decrypt(cipher_text: str) -> str:
     """解密易车加密字段（fullName/address/telePhone）
-    AES-128-ECB, key=20mk22w01y12ss1q, URL-safe Base64
+    AES-128-ECB, key=YICHE_AES_KEY 环境变量, URL-safe Base64
     """
     if not cipher_text:
         return ""
